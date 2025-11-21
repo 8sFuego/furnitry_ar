@@ -1,0 +1,186 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:path/path.dart' as path;
+
+class StorageService {
+  final SupabaseClient _supabase = Supabase.instance.client;
+
+  // Upload image to Supabase Storage
+  Future<String> uploadImage({
+    required File imageFile,
+    required String bucketName,
+    String? folder,
+  }) async {
+    try {
+      final fileName = '${DateTime.now().millisecondsSinceEpoch}_${path.basename(imageFile.path)}';
+      final filePath = folder != null ? '$folder/$fileName' : fileName;
+
+      // Read file bytes
+      final fileBytes = await imageFile.readAsBytes();
+
+      // Upload to Supabase Storage
+      await _supabase.storage.from(bucketName).uploadBinary(
+            filePath,
+            fileBytes,
+            fileOptions: const FileOptions(
+              contentType: 'image/jpeg',
+              upsert: false,
+            ),
+          );
+
+      // Get public URL
+      final publicUrl = _supabase.storage.from(bucketName).getPublicUrl(filePath);
+
+      return publicUrl;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Upload payment proof image
+  Future<String> uploadPaymentProof(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'payment-proofs',
+      folder: 'proofs',
+    );
+  }
+
+  // Upload material image
+  Future<String> uploadMaterialImage(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'materials',
+      folder: 'images',
+    );
+  }
+
+  // Upload material image from bytes (for web)
+  Future<String> uploadMaterialImageBytes(Uint8List bytes, String filePath) async {
+    await _supabase.storage.from('materials').uploadBinary(
+          filePath,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+    
+    // Get public URL
+    final publicUrl = _supabase.storage.from('materials').getPublicUrl(filePath);
+    return publicUrl;
+  }
+
+  // Upload image from bytes (generic, for web)
+  Future<String> uploadImageBytes({
+    required Uint8List bytes,
+    required String bucketName,
+    required String filePath,
+  }) async {
+    try {
+      await _supabase.storage.from(bucketName).uploadBinary(
+            filePath,
+            bytes,
+            fileOptions: const FileOptions(
+              contentType: 'image/jpeg',
+              upsert: false,
+            ),
+          );
+      
+      // Get public URL
+      final publicUrl = _supabase.storage.from(bucketName).getPublicUrl(filePath);
+      return publicUrl;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Upload finish image
+  Future<String> uploadFinishImage(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'finishes',
+      folder: 'images',
+    );
+  }
+
+  // Upload finish image from bytes (for web)
+  Future<String> uploadFinishImageBytes(Uint8List bytes, String filePath) async {
+    await _supabase.storage.from('finishes').uploadBinary(
+          filePath,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+    
+    // Get public URL
+    final publicUrl = _supabase.storage.from('finishes').getPublicUrl(filePath);
+    return publicUrl;
+  }
+
+  // Upload fabric image
+  Future<String> uploadFabricImage(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'fabrics',
+      folder: 'images',
+    );
+  }
+
+  // Upload fabric image from bytes (for web)
+  Future<String> uploadFabricImageBytes(Uint8List bytes, String filePath) async {
+    await _supabase.storage.from('fabrics').uploadBinary(
+          filePath,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+    
+    // Get public URL
+    final publicUrl = _supabase.storage.from('fabrics').getPublicUrl(filePath);
+    return publicUrl;
+  }
+
+  // Upload add-on image
+  Future<String> uploadAddOnImage(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'add_ons',
+      folder: 'images',
+    );
+  }
+
+  // Upload add-on image from bytes (for web)
+  Future<String> uploadAddOnImageBytes(Uint8List bytes, String filePath) async {
+    await _supabase.storage.from('add_ons').uploadBinary(
+          filePath,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+    
+    // Get public URL
+    final publicUrl = _supabase.storage.from('add_ons').getPublicUrl(filePath);
+    return publicUrl;
+  }
+
+  // Delete image from storage
+  Future<void> deleteImage({
+    required String bucketName,
+    required String filePath,
+  }) async {
+    try {
+      await _supabase.storage.from(bucketName).remove([filePath]);
+    } catch (e) {
+      rethrow;
+    }
+  }
+}
+
