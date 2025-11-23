@@ -46,13 +46,24 @@ class CartService {
     try {
       final cartId = await _getOrCreateCart();
 
+      // Fetch cart
       final cart = await _supabase
           .from('cart')
-          .select('*, cart_items(*, furniture(*, categories(*)))')
+          .select('*')
           .eq('id', cartId)
           .single();
 
-      return cart;
+      // Fetch cart items with furniture and categories
+      final cartItems = await _supabase
+          .from('cart_items')
+          .select('*, furniture(*, categories(*))')
+          .eq('cart_id', cartId);
+
+      // Combine cart with items
+      return {
+        ...cart,
+        'cart_items': cartItems,
+      };
     } catch (e) {
       rethrow;
     }

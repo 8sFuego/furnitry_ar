@@ -328,6 +328,51 @@ class _QualityControllerHomeScreenState extends State<QualityControllerHomeScree
             onPressed: () {},
             tooltip: 'Notifications',
           ),
+          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            icon: CircleAvatar(
+              radius: 16,
+              backgroundColor: Colors.green.shade400,
+              child: Text(
+                name.isNotEmpty ? name[0].toUpperCase() : 'Q',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'profile',
+                child: Row(
+                  children: [
+                    Icon(Icons.person_outline, size: 20),
+                    SizedBox(width: 12),
+                    Text('Profile'),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout, size: 20, color: Colors.red),
+                    SizedBox(width: 12),
+                    Text('Logout', style: TextStyle(color: Colors.red)),
+                  ],
+                ),
+              ),
+            ],
+            onSelected: (value) {
+              if (value == 'logout') {
+                _handleLogout();
+              } else if (value == 'profile') {
+                Navigator.pushNamed(context, '/profile');
+              }
+            },
+          ),
         ],
       ),
     );

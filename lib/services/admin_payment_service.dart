@@ -70,19 +70,90 @@ class AdminPaymentService {
     }
   }
 
-  // Update payment status
-  Future<void> updatePaymentStatus(String paymentId, String status) async {
+  // Create a new payment
+  Future<Map<String, dynamic>> createPayment({
+    required String orderId,
+    required String customerId,
+    required double amount,
+    required String paymentMethod,
+    String? paymentStatus,
+    String? transactionId,
+    String? paymentGateway,
+    Map<String, dynamic>? paymentData,
+    String? referenceNumber,
+  }) async {
     try {
-      await _supabase
+      final payment = await _supabase
           .from('payments')
-          .update({
-            'payment_status': status,
+          .insert({
+            'order_id': orderId,
+            'customer_id': customerId,
+            'amount': amount,
+            'payment_method': paymentMethod,
+            'payment_status': paymentStatus ?? 'pending',
+            'transaction_id': transactionId,
+            'payment_gateway': paymentGateway,
+            'payment_data': paymentData,
+            'reference_number': referenceNumber,
+            'created_at': DateTime.now().toIso8601String(),
             'updated_at': DateTime.now().toIso8601String(),
           })
+          .select()
+          .single();
+
+      // If payment status is completed/verified, update order payment status
+      if (paymentStatus == 'completed' || paymentStatus == 'verified') {
+        await _supabase
+            .from('orders')
+            .update({
+              'payment_status': 'paid',
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', orderId);
+      }
+
+      return payment;
+    } catch (e) {
+      throw Exception('Failed to create payment: $e');
+    }
+  }
+
+  // Update payment (full update)
+  Future<void> updatePayment(
+    String paymentId, {
+    String? paymentStatus,
+    String? paymentMethod,
+    double? amount,
+    String? transactionId,
+    String? paymentGateway,
+    Map<String, dynamic>? paymentData,
+    String? referenceNumber,
+  }) async {
+    try {
+      final updateData = <String, dynamic>{
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+
+      if (paymentStatus != null) updateData['payment_status'] = paymentStatus;
+      if (paymentMethod != null) updateData['payment_method'] = paymentMethod;
+      if (amount != null) updateData['amount'] = amount;
+      if (transactionId != null) updateData['transaction_id'] = transactionId;
+      if (paymentGateway != null) updateData['payment_gateway'] = paymentGateway;
+      if (paymentData != null) updateData['payment_data'] = paymentData;
+      if (referenceNumber != null) updateData['reference_number'] = referenceNumber;
+
+      // Set paid_at if status is completed/verified
+      if (paymentStatus == 'completed' || paymentStatus == 'verified') {
+        updateData['paid_at'] = DateTime.now().toIso8601String();
+      }
+
+      await _supabase
+          .from('payments')
+          .update(updateData)
           .eq('id', paymentId);
 
-      // If payment is verified, update order payment status
-      if (status == 'verified') {
+      // If payment is verified/completed, update order payment status
+      if (paymentStatus == 'verified' || paymentStatus == 'completed') {
         final payment = await getPaymentById(paymentId);
         if (payment != null && payment['order_id'] != null) {
           await _supabase
@@ -95,7 +166,28 @@ class AdminPaymentService {
         }
       }
     } catch (e) {
+      throw Exception('Failed to update payment: $e');
+    }
+  }
+
+  // Update payment status (simplified method)
+  Future<void> updatePaymentStatus(String paymentId, String status) async {
+    try {
+      await updatePayment(paymentId, paymentStatus: status);
+    } catch (e) {
       throw Exception('Failed to update payment status: $e');
+    }
+  }
+
+  // Delete payment
+  Future<void> deletePayment(String paymentId) async {
+    try {
+      await _supabase
+          .from('payments')
+          .delete()
+          .eq('id', paymentId);
+    } catch (e) {
+      throw Exception('Failed to delete payment: $e');
     }
   }
 

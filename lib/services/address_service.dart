@@ -76,7 +76,7 @@ class AddressService {
     required String city,
     required String state,
     required String postalCode,
-    String country = 'US',
+    String country = 'PH',
     bool setAsDefault = false,
   }) async {
     if (currentUserId == null) {

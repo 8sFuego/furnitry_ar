@@ -48,8 +48,33 @@ class _CartScreenState extends State<CartScreen> {
     }
   }
 
-  Future<void> _updateQuantity(String cartItemId, int newQuantity) async {
+  Future<void> _updateQuantity(String cartItemId, int newQuantity, {int? stockQuantity}) async {
     if (_isUpdating) return;
+
+    // Validate quantity limits
+    if (newQuantity < 1) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Quantity cannot be less than 1'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (stockQuantity != null && newQuantity > stockQuantity) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Quantity cannot exceed available stock ($stockQuantity)'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
 
     setState(() {
       _isUpdating = true;
@@ -277,7 +302,7 @@ class _CartScreenState extends State<CartScreen> {
                     ),
                   ),
                   Text(
-                    '\$${total.toStringAsFixed(2)}',
+                    '₱${total.toStringAsFixed(2)}',
                     style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
@@ -328,11 +353,16 @@ class _CartScreenState extends State<CartScreen> {
     final cartItemId = item['id'] as String;
     final quantity = item['quantity'] as int? ?? 1;
     final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
+    final stockQuantity = furniture['stock_quantity'] as int? ?? 0;
     final itemTotal = price * quantity;
     final imageUrls = furniture['image_urls'] as List?;
     final firstImage = imageUrls != null && imageUrls.isNotEmpty ? imageUrls[0] : null;
     final furnitureId = furniture['id'] as String;
     final furnitureName = furniture['name'] as String? ?? 'Unknown';
+    
+    // Determine button states
+    final canDecrease = quantity > 1;
+    final canIncrease = quantity < stockQuantity;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -401,7 +431,7 @@ class _CartScreenState extends State<CartScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '\$${price.toStringAsFixed(2)}',
+                      '₱${price.toStringAsFixed(2)}',
                       style: TextStyle(
                         fontSize: 16,
                         color: Colors.brown.shade700,
@@ -411,17 +441,23 @@ class _CartScreenState extends State<CartScreen> {
                     const SizedBox(height: 8),
                     // Quantity Controls
                     Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: _isUpdating
+                          icon: Icon(
+                            Icons.remove_circle_outline,
+                            size: 20,
+                            color: canDecrease ? null : Colors.grey.shade400,
+                          ),
+                          onPressed: (_isUpdating || !canDecrease)
                               ? null
-                              : () => _updateQuantity(cartItemId, quantity - 1),
+                              : () => _updateQuantity(cartItemId, quantity - 1, stockQuantity: stockQuantity),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
+                          iconSize: 20,
                         ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                           decoration: BoxDecoration(
                             border: Border.all(color: Colors.grey.shade300),
                             borderRadius: BorderRadius.circular(8),
@@ -429,29 +465,35 @@ class _CartScreenState extends State<CartScreen> {
                           child: Text(
                             quantity.toString(),
                             style: const TextStyle(
-                              fontSize: 16,
+                              fontSize: 14,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.add_circle_outline),
-                          onPressed: _isUpdating
+                          icon: Icon(
+                            Icons.add_circle_outline,
+                            size: 20,
+                            color: canIncrease ? null : Colors.grey.shade400,
+                          ),
+                          onPressed: (_isUpdating || !canIncrease)
                               ? null
-                              : () => _updateQuantity(cartItemId, quantity + 1),
+                              : () => _updateQuantity(cartItemId, quantity + 1, stockQuantity: stockQuantity),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '\$${itemTotal.toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.brown.shade700,
-                          ),
+                          iconSize: 20,
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 4),
+                    // Item Total Price
+                    Text(
+                      '₱${itemTotal.toStringAsFixed(2)}',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.brown.shade700,
+                      ),
                     ),
                   ],
                 ),

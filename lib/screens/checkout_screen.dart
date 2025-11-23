@@ -6,7 +6,9 @@ import '../services/cart_service.dart';
 import '../services/order_service.dart';
 import '../services/profile_service.dart';
 import '../services/storage_service.dart';
+import '../services/address_service.dart';
 import 'order_tracking_screen.dart';
+import 'addresses_list_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key});
@@ -21,20 +23,27 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _orderService = OrderService();
   final _profileService = ProfileService();
   final _storageService = StorageService();
+  final _addressService = AddressService();
   final _imagePicker = ImagePicker();
 
   Map<String, dynamic>? _cart;
   Map<String, dynamic>? _profile;
   Map<String, dynamic>? _qrCode;
+  List<Map<String, dynamic>> _addresses = [];
+  Map<String, dynamic>? _selectedShippingAddress;
+  Map<String, dynamic>? _selectedBillingAddress;
   bool _isLoading = true;
   bool _isPlacingOrder = false;
   bool _useSameAddress = true;
   File? _proofImage;
 
   // Payment options
-  String _paymentType = 'full'; // 'full' or 'installment'
+  String _paymentType = 'full'; // 'full' or 'first_payment'
   int _installmentMonths = 3;
   String _paymentMethod = 'gcash'; // 'gcash' or 'maya'
+  
+  // Delivery method
+  String _deliveryMethod = 'standard'; // 'standard' or 'pickup'
 
   // Controllers
   final _fullNameController = TextEditingController();
@@ -91,11 +100,26 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final cart = await _cartService.getCart();
       final profile = await _profileService.getProfile();
       final qrCode = await _orderService.getPaymentQRCode(_paymentMethod);
+      final addresses = await _addressService.getUserAddresses();
+      final defaultAddress = await _addressService.getDefaultAddress();
 
       setState(() {
         _cart = cart;
         _profile = profile;
         _qrCode = qrCode;
+        _addresses = addresses;
+        // Use the same reference from addresses list to avoid dropdown comparison issues
+        if (defaultAddress != null) {
+          _selectedShippingAddress = addresses.firstWhere(
+            (addr) => addr['id'] == defaultAddress['id'],
+            orElse: () => defaultAddress,
+          );
+        } else if (addresses.isNotEmpty) {
+          _selectedShippingAddress = addresses.first;
+        } else {
+          _selectedShippingAddress = null;
+        }
+        _selectedBillingAddress = _selectedShippingAddress;
         _populateFields();
         _isLoading = false;
       });
@@ -114,26 +138,126 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
-  void _populateFields() {
-    if (_profile != null) {
-      _fullNameController.text = _profile!['full_name'] ?? '';
-      _phoneController.text = _profile!['phone_number'] ?? '';
-      _addressController.text = _profile!['address'] ?? '';
-      _cityController.text = _profile!['city'] ?? '';
-      _stateController.text = _profile!['state'] ?? '';
-      _postalCodeController.text = _profile!['postal_code'] ?? '';
-      _countryController.text = _profile!['country'] ?? 'US';
-
-      if (_useSameAddress) {
-        _billingFullNameController.text = _fullNameController.text;
-        _billingAddressController.text = _addressController.text;
-        _billingCityController.text = _cityController.text;
-        _billingStateController.text = _stateController.text;
-        _billingPostalCodeController.text = _postalCodeController.text;
-        _billingCountryController.text = _countryController.text;
+  Future<void> _reloadAddressesPreservingSelection(Map<String, dynamic> selectedAddress) async {
+    try {
+      final addresses = await _addressService.getUserAddresses();
+      final selectedAddressId = selectedAddress['id'] as String?;
+      
+      setState(() {
+        _addresses = addresses;
+        // Preserve the selected address, whether it's default or not
+        if (selectedAddressId != null) {
+          _selectedShippingAddress = addresses.firstWhere(
+            (addr) => addr['id'] == selectedAddressId,
+            orElse: () => selectedAddress,
+          );
+        } else {
+          _selectedShippingAddress = selectedAddress;
+        }
+        if (_useSameAddress) {
+          _selectedBillingAddress = _selectedShippingAddress;
+        }
+        _populateFields();
+      });
+    } catch (e) {
+      // If reload fails, keep the selected address
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error reloading addresses: ${e.toString()}'),
+            backgroundColor: Colors.orange,
+          ),
+        );
       }
     }
   }
+
+  void _populateFields() {
+    if (_selectedShippingAddress != null) {
+      _fullNameController.text = _selectedShippingAddress!['full_name'] ?? '';
+      _phoneController.text = _selectedShippingAddress!['phone_number'] ?? '';
+      _addressController.text = _selectedShippingAddress!['address_line1'] ?? '';
+      _cityController.text = _selectedShippingAddress!['city'] ?? '';
+      _stateController.text = _selectedShippingAddress!['state'] ?? '';
+      _postalCodeController.text = _selectedShippingAddress!['postal_code'] ?? '';
+      _countryController.text = _selectedShippingAddress!['country'] ?? 'PH';
+
+      if (_useSameAddress) {
+        _selectedBillingAddress = _selectedShippingAddress;
+      }
+      
+      if (_selectedBillingAddress != null) {
+        _billingFullNameController.text = _selectedBillingAddress!['full_name'] ?? '';
+        _billingAddressController.text = _selectedBillingAddress!['address_line1'] ?? '';
+        _billingCityController.text = _selectedBillingAddress!['city'] ?? '';
+        _billingStateController.text = _selectedBillingAddress!['state'] ?? '';
+        _billingPostalCodeController.text = _selectedBillingAddress!['postal_code'] ?? '';
+        _billingCountryController.text = _selectedBillingAddress!['country'] ?? 'PH';
+      }
+    } else if (_profile != null) {
+      _fullNameController.text = _profile!['full_name'] ?? '';
+      _phoneController.text = _profile!['phone_number'] ?? '';
+    }
+  }
+
+  Future<void> _selectShippingAddress(Map<String, dynamic>? address) async {
+    if (address == null) {
+      setState(() {
+        _selectedShippingAddress = null;
+      });
+      _populateFields();
+      return;
+    }
+    
+    // Find the same reference from _addresses list to avoid dropdown comparison issues
+    final addressId = address['id'] as String?;
+    if (addressId != null) {
+      final matchingAddress = _addresses.firstWhere(
+        (addr) => addr['id'] == addressId,
+        orElse: () => address,
+      );
+      setState(() {
+        _selectedShippingAddress = matchingAddress;
+      });
+    } else {
+      setState(() {
+        _selectedShippingAddress = address;
+      });
+    }
+    _populateFields();
+  }
+
+  Future<void> _selectBillingAddress(Map<String, dynamic>? address) async {
+    if (address == null) {
+      setState(() {
+        _selectedBillingAddress = null;
+      });
+      if (!_useSameAddress) {
+        _populateFields();
+      }
+      return;
+    }
+    
+    // Find the same reference from _addresses list to avoid dropdown comparison issues
+    final addressId = address['id'] as String?;
+    if (addressId != null) {
+      final matchingAddress = _addresses.firstWhere(
+        (addr) => addr['id'] == addressId,
+        orElse: () => address,
+      );
+      setState(() {
+        _selectedBillingAddress = matchingAddress;
+      });
+    } else {
+      setState(() {
+        _selectedBillingAddress = address;
+      });
+    }
+    if (!_useSameAddress) {
+      _populateFields();
+    }
+  }
+
 
   Future<void> _pickProofImage() async {
     try {
@@ -235,6 +359,69 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
+  void _showFullScreenProofImage(File imageFile) {
+    showDialog(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: EdgeInsets.zero,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                minScale: 0.5,
+                maxScale: 4.0,
+                child: Image.file(
+                  imageFile,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) => const Icon(
+                    Icons.image_not_supported,
+                    size: 300,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 40,
+              right: 20,
+              child: IconButton(
+                icon: const Icon(
+                  Icons.close,
+                  color: Colors.white,
+                  size: 30,
+                ),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+            Positioned(
+              bottom: 20,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Pinch to zoom • Tap outside to close',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _placeOrder() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -276,9 +463,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     try {
       final subtotal = _cartService.calculateCartTotal(_cart!);
-      final tax = subtotal * 0.1;
-      final shippingCost = 0.0;
-      final totalAmount = subtotal + tax + shippingCost;
+      final shippingCost = 0.0; // Free shipping - shop will determine actual cost based on product readiness
+      final total = subtotal + shippingCost;
+      // Payment amount is always the amount to pay now (full or first payment)
+      final paymentAmount = _paymentType == 'full' ? total : (total / _installmentMonths);
 
       // Upload proof image
       String? proofImageUrl;
@@ -288,28 +476,57 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         throw Exception('Failed to upload proof image: ${e.toString()}');
       }
 
-      // Prepare shipping address
-      final shippingAddress = {
-        'full_name': _fullNameController.text.trim(),
-        'phone': _phoneController.text.trim(),
-        'address': _addressController.text.trim(),
-        'city': _cityController.text.trim(),
-        'state': _stateController.text.trim(),
-        'postal_code': _postalCodeController.text.trim(),
-        'country': _countryController.text.trim(),
-      };
+      // Prepare shipping address from selected address or form
+      Map<String, dynamic> shippingAddress;
+      if (_selectedShippingAddress != null) {
+        shippingAddress = {
+          'address_id': _selectedShippingAddress!['id'],
+          'full_name': _selectedShippingAddress!['full_name'] ?? '',
+          'phone': _selectedShippingAddress!['phone_number'] ?? '',
+          'address_line1': _selectedShippingAddress!['address_line1'] ?? '',
+          'address_line2': _selectedShippingAddress!['address_line2'],
+          'city': _selectedShippingAddress!['city'] ?? '',
+          'state': _selectedShippingAddress!['state'] ?? '',
+          'postal_code': _selectedShippingAddress!['postal_code'] ?? '',
+          'country': _selectedShippingAddress!['country'] ?? 'PH',
+        };
+      } else {
+        shippingAddress = {
+          'full_name': _fullNameController.text.trim(),
+          'phone': _phoneController.text.trim(),
+          'address_line1': _addressController.text.trim(),
+          'city': _cityController.text.trim(),
+          'state': _stateController.text.trim(),
+          'postal_code': _postalCodeController.text.trim(),
+          'country': _countryController.text.trim(),
+        };
+      }
 
       // Prepare billing address
       Map<String, dynamic>? billingAddress;
       if (!_useSameAddress) {
-        billingAddress = {
-          'full_name': _billingFullNameController.text.trim(),
-          'address': _billingAddressController.text.trim(),
-          'city': _billingCityController.text.trim(),
-          'state': _billingStateController.text.trim(),
-          'postal_code': _billingPostalCodeController.text.trim(),
-          'country': _billingCountryController.text.trim(),
-        };
+        if (_selectedBillingAddress != null) {
+          billingAddress = {
+            'address_id': _selectedBillingAddress!['id'],
+            'full_name': _selectedBillingAddress!['full_name'] ?? '',
+            'phone': _selectedBillingAddress!['phone_number'] ?? '',
+            'address_line1': _selectedBillingAddress!['address_line1'] ?? '',
+            'address_line2': _selectedBillingAddress!['address_line2'],
+            'city': _selectedBillingAddress!['city'] ?? '',
+            'state': _selectedBillingAddress!['state'] ?? '',
+            'postal_code': _selectedBillingAddress!['postal_code'] ?? '',
+            'country': _selectedBillingAddress!['country'] ?? 'PH',
+          };
+        } else {
+          billingAddress = {
+            'full_name': _billingFullNameController.text.trim(),
+            'address_line1': _billingAddressController.text.trim(),
+            'city': _billingCityController.text.trim(),
+            'state': _billingStateController.text.trim(),
+            'postal_code': _billingPostalCodeController.text.trim(),
+            'country': _billingCountryController.text.trim(),
+          };
+        }
       }
 
       // Create order
@@ -317,18 +534,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         shippingAddress: shippingAddress,
         billingAddress: billingAddress,
         subtotal: subtotal,
-        tax: tax,
+        tax: 0.0,
         shippingCost: shippingCost,
+        deliveryMethod: _deliveryMethod,
         notes: _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
       );
 
       // Create payment record
       await _orderService.createPayment(
         orderId: order['id'] as String,
-        amount: totalAmount,
+        amount: paymentAmount, // Amount to pay now (full or first payment)
         paymentMethod: _paymentMethod,
-        paymentType: _paymentType,
-        installmentMonths: _installmentMonths,
+        paymentType: _paymentType == 'first_payment' ? 'installment' : _paymentType,
+        installmentMonths: _paymentType == 'first_payment' ? _installmentMonths : 1,
+        totalOrderAmount: total, // Pass total order amount for installment calculation
         referenceNumber: _referenceNumberController.text.trim(),
         proofImageUrl: proofImageUrl,
       );
@@ -384,9 +603,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     final items = _cart!['cart_items'] as List? ?? [];
     final subtotal = _cartService.calculateCartTotal(_cart!);
-    final tax = subtotal * 0.1;
-    final shippingCost = 0.0;
-    final total = subtotal + tax + shippingCost;
+    final shippingCost = 0.0; // Free shipping - shop will determine actual cost based on product readiness
+    final total = subtotal + shippingCost;
+    // Payment amount is always the amount to pay now (full or first payment)
     final paymentAmount = _paymentType == 'full' ? total : (total / _installmentMonths);
 
     return Scaffold(
@@ -423,7 +642,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 ),
                               ),
                               Text(
-                                '\$${(price * quantity).toStringAsFixed(2)}',
+                                '₱${(price * quantity).toStringAsFixed(2)}',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                 ),
@@ -434,14 +653,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       }),
                       const Divider(),
                       _buildSummaryRow('Subtotal', subtotal),
-                      _buildSummaryRow('Tax (10%)', tax),
                       _buildSummaryRow('Shipping', shippingCost),
                       const Divider(),
                       _buildSummaryRow('Total', total, isTotal: true),
-                      if (_paymentType == 'installment') ...[
+                      if (_paymentType == 'first_payment') ...[
                         const Divider(),
                         _buildSummaryRow('Payment Plan', '$_installmentMonths months', isTotal: false),
-                        _buildSummaryRow('Amount per Payment', paymentAmount, isTotal: false),
+                        _buildSummaryRow('First Payment (Now)', paymentAmount, isTotal: false),
+                        _buildSummaryRow('Remaining Balance', total - paymentAmount, isTotal: false),
                       ],
                     ],
                   ),
@@ -450,10 +669,44 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
               const SizedBox(height: 24),
 
-              // Shipping Address
-              _buildSectionHeader('Shipping Address', Icons.local_shipping),
+              // Delivery Method
+              _buildSectionHeader('Delivery Method', Icons.local_shipping),
               const SizedBox(height: 12),
-              _buildAddressForm(isBilling: false),
+              Card(
+                child: Column(
+                  children: [
+                    RadioListTile<String>(
+                      title: const Text('Standard Delivery'),
+                      subtitle: const Text('Free - Shop will arrange delivery when product is ready'),
+                      value: 'standard',
+                      groupValue: _deliveryMethod,
+                      onChanged: (value) {
+                        setState(() {
+                          _deliveryMethod = value!;
+                        });
+                      },
+                    ),
+                    RadioListTile<String>(
+                      title: const Text('Pickup'),
+                      subtitle: const Text('Free - Pick up from store when product is ready'),
+                      value: 'pickup',
+                      groupValue: _deliveryMethod,
+                      onChanged: (value) {
+                        setState(() {
+                          _deliveryMethod = value!;
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 24),
+
+              // Shipping Address
+              _buildSectionHeader('Shipping Address', Icons.location_on),
+              const SizedBox(height: 12),
+              _buildAddressSelection(isBilling: false),
 
               const SizedBox(height: 24),
 
@@ -467,12 +720,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   setState(() {
                     _useSameAddress = value ?? true;
                     if (_useSameAddress) {
+                      _selectedBillingAddress = _selectedShippingAddress;
                       _populateFields();
                     }
                   });
                 },
               ),
-              if (!_useSameAddress) _buildAddressForm(isBilling: true),
+              if (!_useSameAddress) ...[
+                const SizedBox(height: 12),
+                _buildAddressSelection(isBilling: true),
+              ],
 
               const SizedBox(height: 24),
 
@@ -484,7 +741,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   children: [
                     RadioListTile<String>(
                       title: const Text('Full Payment'),
-                      subtitle: Text('\$${total.toStringAsFixed(2)}'),
+                      subtitle: Text('Pay full amount now: ₱${total.toStringAsFixed(2)}'),
                       value: 'full',
                       groupValue: _paymentType,
                       onChanged: (value) {
@@ -494,9 +751,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       },
                     ),
                     RadioListTile<String>(
-                      title: const Text('Installment'),
-                      subtitle: Text('Pay in ${_installmentMonths} months - \$${paymentAmount.toStringAsFixed(2)} per month'),
-                      value: 'installment',
+                      title: const Text('First Payment'),
+                      subtitle: Text('Pay first installment now: ₱${paymentAmount.toStringAsFixed(2)} (${_installmentMonths} months plan)'),
+                      value: 'first_payment',
                       groupValue: _paymentType,
                       onChanged: (value) {
                         setState(() {
@@ -504,7 +761,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         });
                       },
                     ),
-                    if (_paymentType == 'installment') ...[
+                    if (_paymentType == 'first_payment') ...[
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                         child: Row(
@@ -533,8 +790,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
               ),
 
-              // Installment Schedule (only show if installment is selected)
-              if (_paymentType == 'installment' && total > 0) ...[
+              // Payment Schedule (only show if first payment is selected)
+              if (_paymentType == 'first_payment' && total > 0) ...[
                 const SizedBox(height: 16),
                 Card(
                   color: Colors.blue.shade50,
@@ -548,7 +805,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             Icon(Icons.calendar_today, color: Colors.blue.shade700, size: 20),
                             const SizedBox(width: 8),
                             Text(
-                              'Installment Schedule',
+                              'Payment Schedule',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -560,7 +817,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         const SizedBox(height: 12),
                         ...List.generate(_installmentMonths, (index) {
                           final today = DateTime.now();
-                          final dueDate = DateTime(today.year, today.month + index + 1, today.day);
+                          // First payment is now (index 0), subsequent payments start next month
+                          final dueDate = index == 0 
+                              ? today 
+                              : DateTime(today.year, today.month + index, today.day);
                           final dateFormat = DateFormat('MMMM dd, yyyy');
                           final isFirst = index == 0;
                           final monthlyAmount = total / _installmentMonths;
@@ -619,7 +879,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '\$${monthlyAmount.toStringAsFixed(2)}',
+                                  '₱${monthlyAmount.toStringAsFixed(2)}',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
@@ -661,7 +921,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Total amount: \$${total.toStringAsFixed(2)} (\$${(total / _installmentMonths).toStringAsFixed(2)} × $_installmentMonths months)',
+                                  'Total amount: ₱${total.toStringAsFixed(2)} (₱${(total / _installmentMonths).toStringAsFixed(2)} × $_installmentMonths months)',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Colors.blue.shade700,
@@ -872,10 +1132,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
               if (_proofImage != null) ...[
                 const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: _pickProofImage,
-                  icon: const Icon(Icons.edit),
-                  label: const Text('Change Image'),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _showFullScreenProofImage(_proofImage!),
+                      icon: const Icon(Icons.fullscreen),
+                      label: const Text('View in Full Screen'),
+                    ),
+                    const SizedBox(width: 16),
+                    TextButton.icon(
+                      onPressed: _pickProofImage,
+                      icon: const Icon(Icons.edit),
+                      label: const Text('Change Image'),
+                    ),
+                  ],
                 ),
               ],
 
@@ -916,7 +1187,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                       )
                     : Text(
-                        'Place Order - \$${paymentAmount.toStringAsFixed(2)}',
+                        'Place Order - ₱${paymentAmount.toStringAsFixed(2)}',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -963,7 +1234,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
           ),
           Text(
-            value is double ? '\$${value.toStringAsFixed(2)}' : value.toString(),
+            value is double ? '₱${value.toStringAsFixed(2)}' : value.toString(),
             style: TextStyle(
               fontSize: isTotal ? 18 : 14,
               fontWeight: FontWeight.bold,
@@ -975,153 +1246,152 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
-  Widget _buildAddressForm({required bool isBilling}) {
+  Widget _buildAddressSelection({required bool isBilling}) {
+    final selectedAddress = isBilling ? _selectedBillingAddress : _selectedShippingAddress;
+    final onAddressSelected = isBilling ? _selectBillingAddress : _selectShippingAddress;
+
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            if (isBilling)
-              TextFormField(
-                controller: _billingFullNameController,
-                decoration: const InputDecoration(
-                  labelText: 'Full Name',
-                  prefixIcon: Icon(Icons.person),
-                  border: OutlineInputBorder(),
-                ),
-                validator: isBilling && !_useSameAddress
-                    ? (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter full name';
-                        }
-                        return null;
-                      }
-                    : null,
-              )
-            else
-              TextFormField(
-                controller: _fullNameController,
-                decoration: const InputDecoration(
-                  labelText: 'Full Name *',
-                  prefixIcon: Icon(Icons.person),
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter full name';
-                  }
-                  return null;
-                },
+      child: InkWell(
+        onTap: () async {
+          final result = await Navigator.push<Map<String, dynamic>>(
+            context,
+            MaterialPageRoute(
+              builder: (context) => AddressesListScreen(
+                allowSelection: true,
+                selectedAddressId: selectedAddress?['id'] as String?,
               ),
-            const SizedBox(height: 12),
-            if (!isBilling)
-              TextFormField(
-                controller: _phoneController,
-                decoration: const InputDecoration(
-                  labelText: 'Phone Number *',
-                  prefixIcon: Icon(Icons.phone),
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.phone,
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter phone number';
-                  }
-                  return null;
-                },
-              ),
-            if (!isBilling) const SizedBox(height: 12),
-            TextFormField(
-              controller: isBilling ? _billingAddressController : _addressController,
-              decoration: const InputDecoration(
-                labelText: 'Address *',
-                prefixIcon: Icon(Icons.home),
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) {
-                if (value == null || value.isEmpty) {
-                  return 'Please enter address';
-                }
-                return null;
-              },
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: isBilling ? _billingCityController : _cityController,
-                    decoration: const InputDecoration(
-                      labelText: 'City *',
-                      prefixIcon: Icon(Icons.location_city),
-                      border: OutlineInputBorder(),
+          );
+          if (result != null && mounted) {
+            // Update the selected address first
+            onAddressSelected(result);
+            // Reload addresses to get latest data, but preserve the selected address
+            await _reloadAddressesPreservingSelection(result);
+          }
+        },
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (selectedAddress == null)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.orange.shade200),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Tap to select an address',
+                          style: TextStyle(
+                            color: Colors.orange.shade900,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      Icon(Icons.chevron_right, color: Colors.orange.shade700),
+                    ],
+                  ),
+                )
+              else ...[
+                Row(
+                  children: [
+                    Icon(Icons.location_on, color: Colors.brown.shade700),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        selectedAddress['label'] ?? 'Address',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.brown.shade700,
+                        ),
+                      ),
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Please enter city';
-                      }
-                      return null;
-                    },
+                    if (selectedAddress['is_default'] == true)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        margin: const EdgeInsets.only(left: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.brown.shade700,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'DEFAULT',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(width: 8),
+                    Icon(Icons.chevron_right, color: Colors.brown.shade700),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  selectedAddress['full_name'] ?? '',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: isBilling ? _billingStateController : _stateController,
-                    decoration: const InputDecoration(
-                      labelText: 'State *',
-                      prefixIcon: Icon(Icons.map),
-                      border: OutlineInputBorder(),
+                if (selectedAddress['phone_number'] != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    selectedAddress['phone_number'],
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.grey.shade700,
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Please enter state';
-                      }
-                      return null;
-                    },
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  selectedAddress['address_line1'] ?? '',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+                if (selectedAddress['address_line2'] != null && 
+                    selectedAddress['address_line2'].toString().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    selectedAddress['address_line2'],
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 2),
+                Text(
+                  '${selectedAddress['city'] ?? ''}, ${selectedAddress['state'] ?? ''} ${selectedAddress['postal_code'] ?? ''}',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+                Text(
+                  selectedAddress['country'] ?? 'PH',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey.shade700,
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: isBilling ? _billingPostalCodeController : _postalCodeController,
-                    decoration: const InputDecoration(
-                      labelText: 'Postal Code *',
-                      prefixIcon: Icon(Icons.markunread_mailbox),
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Please enter postal code';
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: isBilling ? _billingCountryController : _countryController,
-                    decoration: const InputDecoration(
-                      labelText: 'Country *',
-                      prefixIcon: Icon(Icons.public),
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Please enter country';
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

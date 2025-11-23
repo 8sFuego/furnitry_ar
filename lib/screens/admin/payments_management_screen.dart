@@ -208,7 +208,7 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
                             final payment = _payments[index];
                             final orderNumber = payment['orders']?['order_number'] ?? 
                                                (payment['custom_designs'] != null ? 'Custom Design' : 'N/A');
-                            final customerName = payment['orders']?['users']?['full_name'] ?? 'Unknown';
+                            final customerName = payment['orders']?['customers']?['full_name'] ?? 'Unknown';
                             final isCustomDesign = payment['custom_designs'] != null;
                             
                             return Card(

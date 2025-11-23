@@ -34,6 +34,7 @@ import 'screens/delivery_driver/delivery_driver_home_screen.dart';
 import 'screens/delivery_driver/delivery_assignments_list_screen.dart';
 import 'screens/delivery_driver/delivery_status_update_screen.dart';
 import 'screens/delivery_driver/delivery_proof_screen.dart';
+import 'screens/profile_management_screen.dart';
 import 'services/auth_service.dart';
 import 'services/user_service.dart';
 
@@ -113,6 +114,7 @@ class CustomerMobileApp extends StatelessWidget {
           final address = ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>?;
           return AddressFormScreen(address: address);
         },
+        '/profile': (context) => const ProfileManagementScreen(),
       },
     );
   }
@@ -265,6 +267,8 @@ class AdminWebApp extends StatelessWidget {
         '/delivery-driver/assignments': (context) => const DeliveryAssignmentsListScreen(),
         '/delivery-driver/update-status': (context) => const DeliveryStatusUpdateScreen(),
         '/delivery-driver/proof': (context) => const DeliveryProofScreen(),
+        // Profile route for all roles
+        '/profile': (context) => const ProfileManagementScreen(),
       },
     );
   }

@@ -467,6 +467,8 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             onSelected: (value) {
               if (value == 'logout') {
                 _handleLogout();
+              } else if (value == 'profile') {
+                Navigator.pushNamed(context, '/profile');
               } else {
                 _showComingSoon(value);
               }

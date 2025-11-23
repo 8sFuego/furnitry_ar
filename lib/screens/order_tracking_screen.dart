@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../services/order_service.dart';
 import 'return_request_screen.dart';
 
@@ -166,7 +167,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         title: Text(name),
                         subtitle: Text('Quantity: $quantity'),
                         trailing: Text(
-                          '\$${subtotal.toStringAsFixed(2)}',
+                          '₱${subtotal.toStringAsFixed(2)}',
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                           ),
@@ -187,14 +188,73 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
+                      // Order Items
+                      ...orderItems.map((item) {
+                        final name = item['furniture_name'] as String? ?? 'Unknown';
+                        final quantity = item['quantity'] as int? ?? 1;
+                        final itemSubtotal = (item['subtotal'] as num?)?.toDouble() ?? 0.0;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '$name x$quantity',
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ),
+                              Text(
+                                '₱${itemSubtotal.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                      const Divider(),
                       _buildSummaryRow('Subtotal', (_order!['subtotal'] as num?)?.toDouble() ?? 0.0),
-                      _buildSummaryRow('Tax', (_order!['tax'] as num?)?.toDouble() ?? 0.0),
                       _buildSummaryRow('Shipping', (_order!['shipping_cost'] as num?)?.toDouble() ?? 0.0),
                       const Divider(),
                       _buildSummaryRow('Total', totalAmount, isTotal: true),
+                      // Payment plan info if installment
+                      if (isInstallment) ...[
+                        const Divider(),
+                        _buildSummaryRowText('Payment Plan', '${payment['installment_months'] ?? payment['total_installments'] ?? 1} months'),
+                        _buildSummaryRow('First Payment (Now)', (payment['amount'] as num?)?.toDouble() ?? 0.0, isTotal: false),
+                        _buildSummaryRow('Remaining Balance', totalAmount - ((payment['amount'] as num?)?.toDouble() ?? 0.0), isTotal: false),
+                      ],
                     ],
                   ),
                 ),
+              ),
+
+              const SizedBox(height: 24),
+
+              // Delivery Method
+              Builder(
+                builder: (context) {
+                  final shippingAddress = _order!['shipping_address'] as Map<String, dynamic>?;
+                  final deliveryMethod = shippingAddress?['delivery_method'] as String?;
+                  if (deliveryMethod == null) return const SizedBox.shrink();
+                  
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildSectionHeader('Delivery Method', Icons.local_shipping),
+                      const SizedBox(height: 12),
+                      Card(
+                        child: ListTile(
+                          leading: Icon(Icons.local_shipping, color: Colors.brown.shade700),
+                          title: Text(deliveryMethod == 'standard' ? 'Standard Delivery' : 'Pickup'),
+                          subtitle: const Text('Free - Shop will arrange delivery/pickup when product is ready'),
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                    ],
+                  );
+                },
               ),
 
               const SizedBox(height: 24),
@@ -276,79 +336,190 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                 const SizedBox(height: 24),
               ],
 
-              // Installment Schedule
+              // Payment Schedule (only show if installment)
               if (isInstallment && installments.isNotEmpty) ...[
-                _buildSectionHeader('Installment Schedule', Icons.calendar_today),
-                const SizedBox(height: 12),
                 Card(
-                  child: Column(
-                    children: [
-                      ...installments.map((installment) {
-                        final installmentNum = installment['installment_number'] as int? ?? 0;
-                        final amount = (installment['amount'] as num?)?.toDouble() ?? 0.0;
-                        final dueDate = installment['due_date'] as String?;
-                        final installmentStatus = installment['status'] as String? ?? 'pending';
-                        final isOverdue = dueDate != null &&
-                            DateTime.parse(dueDate).isBefore(DateTime.now()) &&
-                            installmentStatus == 'pending';
-
-                        return ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: _getInstallmentStatusColor(installmentStatus),
-                            child: Text(
-                              installmentNum.toString(),
-                              style: const TextStyle(
-                                color: Colors.white,
+                  color: Colors.blue.shade50,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.calendar_today, color: Colors.blue.shade700, size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Payment Schedule',
+                              style: TextStyle(
+                                fontSize: 16,
                                 fontWeight: FontWeight.bold,
+                                color: Colors.blue.shade700,
                               ),
                             ),
-                          ),
-                          title: Text('Installment $installmentNum of ${installments.length}'),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Due: ${dueDate != null ? _formatDate(dueDate) : 'N/A'}'),
-                              if (isOverdue)
-                                Text(
-                                  'OVERDUE',
-                                  style: TextStyle(
-                                    color: Colors.red,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        ...installments.map((installment) {
+                          final installmentNum = installment['installment_number'] as int? ?? 0;
+                          final amount = (installment['amount'] as num?)?.toDouble() ?? 0.0;
+                          final dueDate = installment['due_date'] as String?;
+                          final installmentStatus = installment['status'] as String? ?? 'pending';
+                          final isFirst = installmentNum == 1;
+                          
+                          // Check if payment was submitted (customer sent payment proof, waiting for admin verification)
+                          final isSubmitted = installmentStatus == 'submitted';
+                          
+                          // Only mark as overdue if status is pending (not submitted) and due date has passed
+                          final isOverdue = installmentStatus == 'pending' &&
+                              dueDate != null &&
+                              DateTime.parse(dueDate).isBefore(DateTime.now());
+
+                          String formattedDate = 'N/A';
+                          if (dueDate != null) {
+                            try {
+                              final date = DateTime.parse(dueDate);
+                              final dateFormat = DateFormat('MMMM dd, yyyy');
+                              formattedDate = dateFormat.format(date);
+                            } catch (e) {
+                              formattedDate = _formatDate(dueDate);
+                            }
+                          }
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isFirst ? Colors.green.shade300 : Colors.grey.shade300,
+                                width: isFirst ? 2 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: isFirst ? Colors.green.shade100 : Colors.blue.shade100,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      installmentNum.toString(),
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: isFirst ? Colors.green.shade700 : Colors.blue.shade700,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                            ],
-                          ),
-                          trailing: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                '\$${amount.toStringAsFixed(2)}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: _getInstallmentStatusColor(installmentStatus).withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  installmentStatus.toUpperCase(),
-                                  style: TextStyle(
-                                    color: _getInstallmentStatusColor(installmentStatus),
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Month $installmentNum',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        formattedDate,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey.shade600,
+                                        ),
+                                      ),
+                                      if (isSubmitted) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'SUBMITTED',
+                                          style: TextStyle(
+                                            color: Colors.blue,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ] else if (isOverdue) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'OVERDUE',
+                                          style: TextStyle(
+                                            color: Colors.red,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }),
-                    ],
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '₱${amount.toStringAsFixed(2)}',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
+                                        color: isFirst ? Colors.green.shade700 : Colors.blue.shade700,
+                                      ),
+                                    ),
+                                    if (isFirst) ...[
+                                      const SizedBox(height: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.green.shade100,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          'First Payment',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.green.shade700,
+                                          ),
+                                        ),
+                                      ),
+                                    ] else ...[
+                                      const SizedBox(height: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: isSubmitted 
+                                              ? Colors.blue.shade100 
+                                              : _getInstallmentStatusColor(installmentStatus).withOpacity(0.1),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          isSubmitted 
+                                              ? 'SUBMITTED' 
+                                              : installmentStatus.toUpperCase(),
+                                          style: TextStyle(
+                                            color: isSubmitted 
+                                                ? Colors.blue.shade700 
+                                                : _getInstallmentStatusColor(installmentStatus),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -473,11 +644,35 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
             ),
           ),
           Text(
-            '\$${amount.toStringAsFixed(2)}',
+            '₱${amount.toStringAsFixed(2)}',
             style: TextStyle(
               fontSize: isTotal ? 18 : 14,
               fontWeight: FontWeight.bold,
               color: isTotal ? Colors.brown.shade700 : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryRowText(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
             ),
           ),
         ],
@@ -528,12 +723,48 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
           ),
         ),
         const SizedBox(height: 4),
-        Text(address['address'] ?? ''),
-        Text('${address['city'] ?? ''}, ${address['state'] ?? ''} ${address['postal_code'] ?? ''}'),
-        Text(address['country'] ?? ''),
-        if (address['phone'] != null) ...[
+        Text(
+          address['address_line1'] ?? address['address'] ?? '',
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.grey.shade700,
+          ),
+        ),
+        if (address['address_line2'] != null && 
+            address['address_line2'].toString().isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            address['address_line2'],
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey.shade700,
+            ),
+          ),
+        ],
+        const SizedBox(height: 2),
+        Text(
+          '${address['city'] ?? ''}, ${address['state'] ?? ''} ${address['postal_code'] ?? ''}',
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.grey.shade700,
+          ),
+        ),
+        Text(
+          address['country'] ?? 'PH',
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.grey.shade700,
+          ),
+        ),
+        if (address['phone'] != null || address['phone_number'] != null) ...[
           const SizedBox(height: 8),
-          Text('Phone: ${address['phone']}'),
+          Text(
+            'Phone: ${address['phone'] ?? address['phone_number'] ?? ''}',
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey.shade700,
+            ),
+          ),
         ],
       ],
     );
@@ -552,6 +783,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     switch (status.toLowerCase()) {
       case 'pending':
         return Colors.orange;
+      case 'submitted':
+        return Colors.blue;
       case 'confirmed':
       case 'processing':
         return Colors.blue;
@@ -574,6 +807,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     switch (status.toLowerCase()) {
       case 'pending':
         return Colors.orange;
+      case 'submitted':
+        return Colors.blue;
       case 'paid':
         return Colors.green;
       case 'overdue':

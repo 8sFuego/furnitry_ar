@@ -2,7 +2,14 @@ import 'package:flutter/material.dart';
 import '../services/address_service.dart';
 
 class AddressesListScreen extends StatefulWidget {
-  const AddressesListScreen({super.key});
+  final bool allowSelection;
+  final String? selectedAddressId;
+
+  const AddressesListScreen({
+    super.key,
+    this.allowSelection = false,
+    this.selectedAddressId,
+  });
 
   @override
   State<AddressesListScreen> createState() => _AddressesListScreenState();
@@ -138,13 +145,26 @@ class _AddressesListScreenState extends State<AddressesListScreen> {
                       final address = _addresses[index];
                       final isDefault = address['is_default'] as bool? ?? false;
 
+                      final isSelected = widget.allowSelection && 
+                          address['id'] == widget.selectedAddressId;
+                      
                       return Card(
                         margin: const EdgeInsets.only(bottom: 12),
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
+                        color: isSelected ? Colors.brown.shade50 : null,
+                        elevation: isSelected ? 4 : 1,
+                        child: InkWell(
+                          onTap: widget.allowSelection
+                              ? () {
+                                  // Allow selection of any address, not just default
+                                  Navigator.pop(context, address);
+                                }
+                              : null,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                               Row(
                                 children: [
                                   if (isDefault)
@@ -180,43 +200,73 @@ class _AddressesListScreenState extends State<AddressesListScreen> {
                                           ),
                                     ),
                                   ),
-                                  PopupMenuButton(
-                                    itemBuilder: (context) => [
-                                      if (!isDefault)
-                                        const PopupMenuItem(
-                                          value: 'set_default',
+                                  PopupMenuButton<String>(
+                                    itemBuilder: (context) {
+                                      final items = <PopupMenuEntry<String>>[];
+                                      
+                                      if (widget.allowSelection) {
+                                        items.add(
+                                          const PopupMenuItem<String>(
+                                            value: 'select',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.check_circle),
+                                                SizedBox(width: 8),
+                                                Text('Select This Address'),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                        if (!isDefault) {
+                                          items.add(const PopupMenuDivider());
+                                        }
+                                      }
+                                      
+                                      if (!isDefault) {
+                                        items.add(
+                                          const PopupMenuItem<String>(
+                                            value: 'set_default',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.star_outline),
+                                                SizedBox(width: 8),
+                                                Text('Set as Default'),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      
+                                      items.addAll([
+                                        const PopupMenuItem<String>(
+                                          value: 'edit',
                                           child: Row(
                                             children: [
-                                              Icon(Icons.star_outline),
+                                              Icon(Icons.edit),
                                               SizedBox(width: 8),
-                                              Text('Set as Default'),
+                                              Text('Edit'),
                                             ],
                                           ),
                                         ),
-                                      const PopupMenuItem(
-                                        value: 'edit',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.edit),
-                                            SizedBox(width: 8),
-                                            Text('Edit'),
-                                          ],
+                                        const PopupMenuItem<String>(
+                                          value: 'delete',
+                                          child: Row(
+                                            children: [
+                                              Icon(Icons.delete, color: Colors.red),
+                                              SizedBox(width: 8),
+                                              Text('Delete',
+                                                  style: TextStyle(color: Colors.red)),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'delete',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.delete, color: Colors.red),
-                                            SizedBox(width: 8),
-                                            Text('Delete',
-                                                style: TextStyle(color: Colors.red)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
+                                      ]);
+                                      
+                                      return items;
+                                    },
                                     onSelected: (value) {
-                                      if (value == 'set_default') {
+                                      if (value == 'select' && widget.allowSelection) {
+                                        Navigator.pop(context, address);
+                                      } else if (value == 'set_default') {
                                         _setDefaultAddress(address['id']);
                                       } else if (value == 'edit') {
                                         Navigator.pushNamed(
@@ -263,9 +313,29 @@ class _AddressesListScreenState extends State<AddressesListScreen> {
                                 address['country'] ?? 'US',
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
+                              if (widget.allowSelection && isSelected) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Icon(Icons.check_circle, 
+                                      color: Theme.of(context).primaryColor, 
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Selected',
+                                      style: TextStyle(
+                                        color: Theme.of(context).primaryColor,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
                           ),
                         ),
+                      ),
                       );
                     },
                   ),

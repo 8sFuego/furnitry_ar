@@ -13,6 +13,7 @@ class OrderService {
     required double subtotal,
     double tax = 0.0,
     double shippingCost = 0.0,
+    String? deliveryMethod,
     String? notes,
   }) async {
     if (currentUserId == null) {
@@ -20,14 +21,26 @@ class OrderService {
     }
 
     try {
-      // Get cart with items
+      // Get cart
       final cartResponse = await _supabase
           .from('cart')
-          .select('id, cart_items(*, furniture(*))')
+          .select('id')
           .eq('customer_id', currentUserId!)
-          .single();
+          .maybeSingle();
 
-      final cartItems = cartResponse['cart_items'] as List;
+      if (cartResponse == null) {
+        throw Exception('Cart not found');
+      }
+
+      final cartId = cartResponse['id'] as String;
+
+      // Get cart items with furniture separately (PostgREST relationship detection issue)
+      final cartItemsResponse = await _supabase
+          .from('cart_items')
+          .select('*, furniture(*)')
+          .eq('cart_id', cartId);
+
+      final cartItems = cartItemsResponse as List;
       if (cartItems.isEmpty) {
         throw Exception('Cart is empty');
       }
@@ -35,7 +48,15 @@ class OrderService {
       // Calculate totals
       final totalAmount = subtotal + tax + shippingCost;
 
+      // Add delivery method to shipping address if provided
+      final shippingAddressWithMethod = Map<String, dynamic>.from(shippingAddress);
+      if (deliveryMethod != null) {
+        shippingAddressWithMethod['delivery_method'] = deliveryMethod;
+      }
+
       // Create order
+      // Note: order_number is set by trigger set_order_number_trigger
+      // Note: production_status defaults to 'not_required'
       final orderResponse = await _supabase
           .from('orders')
           .insert({
@@ -45,7 +66,7 @@ class OrderService {
             'tax': tax,
             'shipping_cost': shippingCost,
             'total_amount': totalAmount,
-            'shipping_address': shippingAddress,
+            'shipping_address': shippingAddressWithMethod,
             'billing_address': billingAddress ?? shippingAddress,
             'payment_status': 'pending',
             'notes': notes,
@@ -55,34 +76,49 @@ class OrderService {
 
       final orderId = orderResponse['id'] as String;
 
-      // Create order items
+      // Create order items and deduct stock
       final orderItems = [];
       for (var cartItem in cartItems) {
         final furniture = cartItem['furniture'] as Map<String, dynamic>;
+        final furnitureId = furniture['id'] as String;
         final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
         final quantity = cartItem['quantity'] as int? ?? 1;
+        final currentStock = (furniture['stock_quantity'] as num?)?.toInt() ?? 0;
 
+        // Check if sufficient stock is available
+        if (currentStock < quantity) {
+          throw Exception('Insufficient stock for ${furniture['name']}. Available: $currentStock, Requested: $quantity');
+        }
+
+        // Create order item
         final orderItem = await _supabase
-            .from('order_items')
-            .insert({
-              'order_id': orderId,
-              'furniture_id': furniture['id'],
-              'furniture_name': furniture['name'] ?? 'Unknown',
-              'furniture_price': price,
-              'quantity': quantity,
-              'subtotal': price * quantity,
-            })
-            .select()
-            .single();
+          .from('order_items')
+          .insert({
+            'order_id': orderId,
+            'furniture_id': furnitureId,
+            'furniture_name': furniture['name'] ?? 'Unknown',
+            'furniture_price': price,
+            'quantity': quantity,
+            'subtotal': price * quantity,
+          })
+          .select()
+          .single();
 
         orderItems.add(orderItem);
+
+        // Deduct stock quantity
+        final newStock = currentStock - quantity;
+        await _supabase
+          .from('furniture')
+          .update({'stock_quantity': newStock})
+          .eq('id', furnitureId);
       }
 
       // Clear cart after order creation
       await _supabase
           .from('cart_items')
           .delete()
-          .eq('cart_id', cartResponse['id']);
+          .eq('cart_id', cartId);
 
       // Return order with items
       final order = await _supabase
@@ -100,10 +136,11 @@ class OrderService {
   // Create payment record
   Future<Map<String, dynamic>> createPayment({
     required String orderId,
-    required double amount,
+    required double amount, // Amount to pay now (first payment or full payment)
     required String paymentMethod,
     required String paymentType, // 'full' or 'installment'
     int installmentMonths = 1,
+    double? totalOrderAmount, // Total order amount for calculating installments
     String? referenceNumber,
     String? proofImageUrl,
     String? transactionId,
@@ -115,6 +152,11 @@ class OrderService {
     }
 
     try {
+      // Set status to 'submitted' if proof image is provided, otherwise 'pending'
+      final paymentStatus = proofImageUrl != null && proofImageUrl.isNotEmpty 
+          ? 'submitted' 
+          : 'pending';
+      
       final payment = await _supabase
           .from('payments')
           .insert({
@@ -128,7 +170,7 @@ class OrderService {
             'installment_number': 1,
             'reference_number': referenceNumber,
             'proof_image_url': proofImageUrl,
-            'payment_status': 'pending',
+            'payment_status': paymentStatus,
             'transaction_id': transactionId,
             'payment_gateway': paymentGateway,
             'payment_data': paymentData,
@@ -138,11 +180,20 @@ class OrderService {
 
       // If installment, create installment schedule
       if (paymentType == 'installment' && installmentMonths > 1) {
-        final installmentAmount = amount / installmentMonths;
+        // Use total order amount if provided, otherwise fall back to dividing payment amount
+        // This ensures installments are calculated from the full order total, not just the first payment
+        final totalAmount = totalOrderAmount ?? (amount * installmentMonths);
+        final installmentAmount = totalAmount / installmentMonths;
         final today = DateTime.now();
         
+        // Set first installment status to match payment status (submitted if proof provided, otherwise pending)
+        final firstInstallmentStatus = paymentStatus;
+        
         for (int i = 1; i <= installmentMonths; i++) {
-          final dueDate = DateTime(today.year, today.month + i, today.day);
+          // First payment is now (index 0), subsequent payments start next month
+          final dueDate = i == 1 
+              ? today 
+              : DateTime(today.year, today.month + (i - 1), today.day);
           
           await _supabase.from('payment_installments').insert({
             'payment_id': payment['id'],
@@ -150,15 +201,16 @@ class OrderService {
             'installment_number': i,
             'amount': installmentAmount,
             'due_date': dueDate.toIso8601String().split('T')[0],
-            'status': i == 1 ? 'pending' : 'pending', // First payment is pending
+            'status': i == 1 ? firstInstallmentStatus : 'pending', // First payment matches payment status
+            'proof_image_url': i == 1 ? proofImageUrl : null, // First installment gets proof image
           });
         }
       }
 
-      // Update order payment status
+      // Update order payment status to match payment status
       await _supabase
           .from('orders')
-          .update({'payment_status': 'pending'})
+          .update({'payment_status': paymentStatus})
           .eq('id', orderId);
 
       return payment;

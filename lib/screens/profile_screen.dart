@@ -85,11 +85,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _fullNameController.text = _profile!['full_name'] ?? '';
       _emailController.text = _profile!['email'] ?? _authService.currentUser?.email ?? '';
       _phoneController.text = _profile!['phone_number'] ?? '';
-      _addressController.text = _profile!['address'] ?? '';
-      _cityController.text = _profile!['city'] ?? '';
-      _stateController.text = _profile!['state'] ?? '';
-      _postalCodeController.text = _profile!['postal_code'] ?? '';
-      _countryController.text = _profile!['country'] ?? 'US';
+      // Note: Address fields are not in users table - use addresses table instead
+      // Keeping controllers for legacy display purposes only
+      _addressController.text = '';
+      _cityController.text = '';
+      _stateController.text = '';
+      _postalCodeController.text = '';
+      _countryController.text = 'US';
     }
   }
 
@@ -103,14 +105,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
 
     try {
+      // Note: Address fields are managed via addresses table, not users table
       await _profileService.updateProfile(
         fullName: _fullNameController.text.trim(),
         phoneNumber: _phoneController.text.trim().isEmpty ? null : _phoneController.text.trim(),
-        address: _addressController.text.trim().isEmpty ? null : _addressController.text.trim(),
-        city: _cityController.text.trim().isEmpty ? null : _cityController.text.trim(),
-        state: _stateController.text.trim().isEmpty ? null : _stateController.text.trim(),
-        postalCode: _postalCodeController.text.trim().isEmpty ? null : _postalCodeController.text.trim(),
-        country: _countryController.text.trim().isEmpty ? null : _countryController.text.trim(),
       );
 
       // Update email if changed

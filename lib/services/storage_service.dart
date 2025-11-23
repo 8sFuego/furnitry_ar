@@ -171,6 +171,110 @@ class StorageService {
     return publicUrl;
   }
 
+  // Upload furniture image
+  Future<String> uploadFurnitureImage(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'furniture',
+      folder: 'images',
+    );
+  }
+
+  // Upload furniture image from bytes (for web)
+  Future<String> uploadFurnitureImageBytes(Uint8List bytes, String filePath) async {
+    await _supabase.storage.from('furniture').uploadBinary(
+          filePath,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+    
+    // Get public URL
+    final publicUrl = _supabase.storage.from('furniture').getPublicUrl(filePath);
+    return publicUrl;
+  }
+
+  // Upload 3D model file (GLB/GLTF)
+  Future<String> upload3DModel({
+    required File modelFile,
+    required String fileName,
+  }) async {
+    try {
+      final filePath = 'models/$fileName';
+      
+      // Read file bytes
+      final fileBytes = await modelFile.readAsBytes();
+      
+      // Determine content type based on file extension
+      final extension = path.extension(fileName).toLowerCase();
+      String contentType;
+      if (extension == '.glb') {
+        contentType = 'model/gltf-binary';
+      } else if (extension == '.gltf') {
+        contentType = 'application/json'; // GLTF is JSON
+      } else {
+        contentType = 'application/octet-stream';
+      }
+
+      // Upload to Supabase Storage
+      await _supabase.storage.from('furniture').uploadBinary(
+            filePath,
+            fileBytes,
+            fileOptions: FileOptions(
+              contentType: contentType,
+              upsert: false,
+            ),
+          );
+
+      // Get public URL
+      final publicUrl = _supabase.storage.from('furniture').getPublicUrl(filePath);
+
+      return publicUrl;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Upload 3D model from bytes (for web)
+  Future<String> upload3DModelBytes({
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    try {
+      final filePath = 'models/$fileName';
+      
+      // Determine content type based on file extension
+      final extension = path.extension(fileName).toLowerCase();
+      String contentType;
+      if (extension == '.glb') {
+        contentType = 'model/gltf-binary';
+      } else if (extension == '.gltf') {
+        contentType = 'application/json';
+      } else {
+        contentType = 'application/octet-stream';
+      }
+
+      // Upload to Supabase Storage
+      await _supabase.storage.from('furniture').uploadBinary(
+            filePath,
+            bytes,
+            fileOptions: FileOptions(
+              contentType: contentType,
+              upsert: false,
+            ),
+          );
+
+      // Get public URL
+      final publicUrl = _supabase.storage.from('furniture').getPublicUrl(filePath);
+
+      return publicUrl;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
   // Delete image from storage
   Future<void> deleteImage({
     required String bucketName,
