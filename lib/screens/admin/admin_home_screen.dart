@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../services/admin_service.dart';
 import 'admin_login_screen.dart';
@@ -12,6 +13,7 @@ class AdminHomeScreen extends StatefulWidget {
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   final _adminService = AdminService();
   Map<String, dynamic>? _adminProfile;
+  Map<String, dynamic>? _dashboardStats;
   bool _isLoading = true;
   int _selectedIndex = 0;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -20,6 +22,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   void initState() {
     super.initState();
     _loadAdminProfile();
+    _loadDashboardStats();
   }
 
   Future<void> _loadAdminProfile() async {
@@ -27,12 +30,49 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       final profile = await _adminService.getAdminProfile();
       setState(() {
         _adminProfile = profile;
-        _isLoading = false;
+        if (_dashboardStats != null) {
+          _isLoading = false;
+        }
       });
     } catch (e) {
-      setState(() {
-        _isLoading = false;
-      });
+      if (_dashboardStats != null) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadDashboardStats() async {
+    try {
+      final stats = await _adminService.getDashboardStats();
+      if (mounted) {
+        setState(() {
+          _dashboardStats = stats;
+          if (_adminProfile != null) {
+            _isLoading = false;
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading dashboard stats: $e');
+      // Set default values if loading fails
+      if (mounted) {
+        setState(() {
+          _dashboardStats = {
+            'totalOrders': 0,
+            'pendingOrders': 0,
+            'totalUsers': 0,
+            'totalRevenue': 0.0,
+            'ordersChange': 0.0,
+            'usersChange': 0.0,
+            'revenueChange': 0.0,
+          };
+          if (_adminProfile != null) {
+            _isLoading = false;
+          }
+        });
+      }
     }
   }
 
@@ -371,7 +411,8 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             _selectedIndex = index;
           });
           if (index == 0) {
-            // Dashboard - stay on current screen
+            // Dashboard - refresh data when selected
+            _loadDashboardStats();
             return;
           } else if (route != null) {
             Navigator.pushNamed(context, route);
@@ -412,6 +453,14 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             ),
           ),
           const Spacer(),
+          IconButton(
+            icon: Icon(Icons.refresh, color: Colors.grey.shade700),
+            onPressed: () {
+              _loadDashboardStats();
+            },
+            tooltip: 'Refresh',
+          ),
+          const SizedBox(width: 8),
           IconButton(
             icon: Icon(Icons.notifications_outlined, color: Colors.grey.shade700),
             onPressed: () {},
@@ -512,40 +561,40 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 Expanded(
                   child: _buildStatCard(
                     'Total Orders',
-                    '0',
+                    _formatNumber(_dashboardStats?['totalOrders'] ?? 0),
                     Icons.shopping_cart_outlined,
                     Colors.blue,
-                    '+0% from last month',
+                    _formatPercentageChange(_dashboardStats?['ordersChange'] ?? 0.0, 'from last month'),
                   ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: _buildStatCard(
                     'Total Users',
-                    '0',
+                    _formatNumber(_dashboardStats?['totalUsers'] ?? 0),
                     Icons.people_outline,
                     Colors.green,
-                    '+0% from last month',
+                    _formatPercentageChange(_dashboardStats?['usersChange'] ?? 0.0, 'from last month'),
                   ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: _buildStatCard(
                     'Revenue',
-                    '₱0',
+                    _formatCurrency(_dashboardStats?['totalRevenue'] ?? 0.0),
                     Icons.attach_money_outlined,
                     Colors.orange,
-                    '+0% from last month',
+                    _formatPercentageChange(_dashboardStats?['revenueChange'] ?? 0.0, 'from last month'),
                   ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: _buildStatCard(
                     'Pending Orders',
-                    '0',
+                    _formatNumber(_dashboardStats?['pendingOrders'] ?? 0),
                     Icons.pending_actions_outlined,
                     Colors.red,
-                    '0 orders pending',
+                    '${_dashboardStats?['pendingOrders'] ?? 0} orders pending',
                   ),
                 ),
               ],
@@ -571,37 +620,37 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   'Manage Users',
                   Icons.people_outlined,
                   Colors.blue,
-                  () => _showComingSoon('Manage Users'),
+                  () => Navigator.pushNamed(context, '/admin/users'),
                 ),
                 _buildQuickActionCard(
                   'Manage Furniture',
                   Icons.inventory_2_outlined,
                   Colors.green,
-                  () => _showComingSoon('Manage Furniture'),
+                  () => Navigator.pushNamed(context, '/admin/furniture'),
                 ),
                 _buildQuickActionCard(
                   'Custom Designs',
                   Icons.design_services_outlined,
                   Colors.purple,
-                  () => _showComingSoon('Custom Designs'),
+                  () => Navigator.pushNamed(context, '/admin/custom-designs'),
                 ),
                 _buildQuickActionCard(
                   'View Orders',
                   Icons.shopping_cart_outlined,
                   Colors.orange,
-                  () => _showComingSoon('Orders'),
+                  () => Navigator.pushNamed(context, '/admin/orders'),
                 ),
                 _buildQuickActionCard(
                   'Payments',
                   Icons.payment_outlined,
                   Colors.teal,
-                  () => _showComingSoon('Payments'),
+                  () => Navigator.pushNamed(context, '/admin/payments'),
                 ),
                 _buildQuickActionCard(
                   'Shipping',
                   Icons.local_shipping_outlined,
                   Colors.indigo,
-                  () => _showComingSoon('Shipping'),
+                  () => Navigator.pushNamed(context, '/admin/shipping'),
                 ),
               ],
             ),
@@ -736,5 +785,40 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  String _formatNumber(int number) {
+    if (number >= 1000000) {
+      return '${(number / 1000000).toStringAsFixed(1)}M';
+    } else if (number >= 1000) {
+      return '${(number / 1000).toStringAsFixed(1)}K';
+    }
+    return number.toString();
+  }
+
+  String _formatCurrency(double amount) {
+    final formatted = amount.toStringAsFixed(2);
+    final parts = formatted.split('.');
+    final integerPart = parts[0];
+    final decimalPart = parts.length > 1 ? parts[1] : '00';
+    
+    // Add thousand separators
+    String formattedInteger = '';
+    for (int i = integerPart.length - 1; i >= 0; i--) {
+      formattedInteger = integerPart[i] + formattedInteger;
+      if ((integerPart.length - i) % 3 == 0 && i > 0) {
+        formattedInteger = ',' + formattedInteger;
+      }
+    }
+    
+    return '₱$formattedInteger.$decimalPart';
+  }
+
+  String _formatPercentageChange(double change, String suffix) {
+    if (change == 0.0) {
+      return 'No change $suffix';
+    }
+    final sign = change > 0 ? '+' : '';
+    return '$sign${change.toStringAsFixed(1)}% $suffix';
   }
 }

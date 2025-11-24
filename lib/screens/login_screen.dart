@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:email_validator/email_validator.dart';
 import '../services/auth_service.dart';
 import 'register_screen.dart';
+import 'forgot_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -41,17 +42,37 @@ class _LoginScreenState extends State<LoginScreen> {
       );
 
       if (mounted) {
+        // Small delay to ensure session is fully established
+        await Future.delayed(const Duration(milliseconds: 100));
+        
         // Navigate to home screen after successful login
         Navigator.of(context).pushReplacementNamed('/home');
       }
     } catch (e) {
       if (mounted) {
+        String errorMessage = 'Login failed';
+        
+        // Parse the error message
+        final errorString = e.toString();
+        if (errorString.contains('Invalid login credentials')) {
+          errorMessage = 'Invalid email or password';
+        } else if (errorString.contains('Email not confirmed')) {
+          errorMessage = 'Please verify your email before logging in';
+        } else if (errorString.contains('556') || errorString.contains('internal server error')) {
+          errorMessage = 'Server error. Please check if your profile exists or contact support.';
+        } else {
+          // Extract the actual error message
+          errorMessage = errorString
+              .replaceAll('Exception: ', '')
+              .replaceAll('AuthException: ', '')
+              .replaceAll('PostgrestException: ', '');
+        }
+        
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              e.toString().replaceAll('Exception: ', ''),
-            ),
+            content: Text(errorMessage),
             backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
           ),
         );
       }
@@ -235,10 +256,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     alignment: Alignment.centerRight,
                     child: TextButton(
                       onPressed: () {
-                        // TODO: Implement forgot password
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Forgot password feature coming soon'),
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const ForgotPasswordScreen(),
                           ),
                         );
                       },

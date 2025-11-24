@@ -16,7 +16,12 @@ class AdminPaymentService {
           .from('payments')
           .select('''
             *,
-            orders!payments_order_id_fkey(order_number, total_amount, users!orders_customer_id_fkey(full_name, email)),
+            orders!payments_order_id_fkey(
+              order_number, 
+              total_amount, 
+              customer_id,
+              users!orders_customer_id_fkey(full_name, email)
+            ),
             custom_designs!payments_custom_design_id_fkey(title, estimated_price, final_price)
           ''');
 
@@ -51,18 +56,42 @@ class AdminPaymentService {
     }
   }
 
-  // Get payment by ID
+  // Get payment by ID with installments
   Future<Map<String, dynamic>?> getPaymentById(String paymentId) async {
     try {
       final payment = await _supabase
           .from('payments')
           .select('''
             *,
-            orders!payments_order_id_fkey(*, users!orders_customer_id_fkey(*)),
+            orders!payments_order_id_fkey(
+              *,
+              users!orders_customer_id_fkey(*)
+            ),
             payment_installments(*)
           ''')
           .eq('id', paymentId)
           .maybeSingle();
+
+      // If customer info is missing from join, try to fetch it directly from users table
+      if (payment != null && payment['customer_id'] != null) {
+        final order = payment['orders'];
+        if (order != null && order['users'] == null) {
+          try {
+            // Get from users table
+            final user = await _supabase
+                .from('users')
+                .select('full_name, email')
+                .eq('id', payment['customer_id'])
+                .maybeSingle();
+            
+            if (user != null) {
+              order['users'] = user;
+            }
+          } catch (e) {
+            // Ignore errors
+          }
+        }
+      }
 
       return payment;
     } catch (e) {
@@ -101,8 +130,14 @@ class AdminPaymentService {
           .select()
           .single();
 
-      // If payment status is completed/verified, update order payment status
-      if (paymentStatus == 'completed' || paymentStatus == 'verified') {
+      // Map 'verified' and 'completed' to 'paid' (database constraint only allows: pending, submitted, paid, failed, refunded)
+      String? mappedStatus = paymentStatus;
+      if (paymentStatus == 'verified' || paymentStatus == 'completed') {
+        mappedStatus = 'paid';
+      }
+
+      // If payment status is paid, update order payment status
+      if (mappedStatus == 'paid') {
         await _supabase
             .from('orders')
             .update({
@@ -142,8 +177,15 @@ class AdminPaymentService {
       if (paymentData != null) updateData['payment_data'] = paymentData;
       if (referenceNumber != null) updateData['reference_number'] = referenceNumber;
 
-      // Set paid_at if status is completed/verified
-      if (paymentStatus == 'completed' || paymentStatus == 'verified') {
+      // Map 'verified' and 'completed' to 'paid' (database constraint only allows: pending, submitted, paid, failed, refunded)
+      String? mappedStatus = paymentStatus;
+      if (paymentStatus == 'verified' || paymentStatus == 'completed') {
+        mappedStatus = 'paid';
+        updateData['payment_status'] = 'paid';
+      }
+
+      // Set paid_at if status is paid
+      if (mappedStatus == 'paid') {
         updateData['paid_at'] = DateTime.now().toIso8601String();
       }
 
@@ -152,10 +194,70 @@ class AdminPaymentService {
           .update(updateData)
           .eq('id', paymentId);
 
-      // If payment is verified/completed, update order payment status
-      if (paymentStatus == 'verified' || paymentStatus == 'completed') {
-        final payment = await getPaymentById(paymentId);
-        if (payment != null && payment['order_id'] != null) {
+      // Get payment details to check if it's an installment payment
+      final payment = await getPaymentById(paymentId);
+      
+      if (payment != null) {
+        // If this is an installment payment, update the first installment status
+        if (payment['payment_type'] == 'installment' && payment['payment_installments'] != null) {
+          final installments = payment['payment_installments'] as List;
+          if (installments.isNotEmpty) {
+            // Find the first installment (installment_number == 1)
+            final firstInstallment = installments.firstWhere(
+              (inst) => inst['installment_number'] == 1,
+              orElse: () => installments.first,
+            );
+
+            // Map payment status to installment status
+            String installmentStatus = 'pending';
+            if (mappedStatus == 'paid') {
+              installmentStatus = 'paid';
+            } else if (mappedStatus == 'failed') {
+              installmentStatus = 'overdue';
+            } else if (mappedStatus == 'submitted') {
+              installmentStatus = 'submitted';
+            }
+
+            // Update first installment status
+            final installmentUpdateData = <String, dynamic>{
+              'status': installmentStatus,
+              'updated_at': DateTime.now().toIso8601String(),
+            };
+
+            if (installmentStatus == 'paid') {
+              installmentUpdateData['paid_at'] = DateTime.now().toIso8601String();
+            }
+
+            await _supabase
+                .from('payment_installments')
+                .update(installmentUpdateData)
+                .eq('id', firstInstallment['id']);
+
+            // Check if all installments are now paid
+            final allInstallments = await _supabase
+                .from('payment_installments')
+                .select('status')
+                .eq('payment_id', paymentId);
+
+            final allPaid = (allInstallments as List).every((inst) => inst['status'] == 'paid');
+            
+            // If all installments are paid, ensure payment status is 'paid'
+            if (allPaid && mappedStatus != 'paid') {
+              await _supabase
+                  .from('payments')
+                  .update({
+                    'payment_status': 'paid',
+                    'paid_at': DateTime.now().toIso8601String(),
+                    'updated_at': DateTime.now().toIso8601String(),
+                  })
+                  .eq('id', paymentId);
+              mappedStatus = 'paid';
+            }
+          }
+        }
+
+        // If payment is paid, update order payment status
+        if (mappedStatus == 'paid' && payment['order_id'] != null) {
           await _supabase
               .from('orders')
               .update({
@@ -173,9 +275,110 @@ class AdminPaymentService {
   // Update payment status (simplified method)
   Future<void> updatePaymentStatus(String paymentId, String status) async {
     try {
-      await updatePayment(paymentId, paymentStatus: status);
+      // Map 'verified' and 'completed' to 'paid' (database constraint only allows: pending, submitted, paid, failed, refunded)
+      String mappedStatus = status;
+      if (status == 'verified' || status == 'completed') {
+        mappedStatus = 'paid';
+      }
+      await updatePayment(paymentId, paymentStatus: mappedStatus);
     } catch (e) {
       throw Exception('Failed to update payment status: $e');
+    }
+  }
+
+  // Update installment status
+  Future<void> updateInstallmentStatus(String installmentId, String status) async {
+    try {
+      // Map payment status to installment status
+      String installmentStatus = status;
+      if (status == 'verified' || status == 'completed' || status == 'paid') {
+        installmentStatus = 'paid';
+      } else if (status == 'failed') {
+        installmentStatus = 'overdue';
+      } else {
+        installmentStatus = 'pending';
+      }
+
+      final updateData = <String, dynamic>{
+        'status': installmentStatus,
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+
+      if (installmentStatus == 'paid') {
+        updateData['paid_at'] = DateTime.now().toIso8601String();
+      }
+
+      // Get installment info first
+      final installment = await _supabase
+          .from('payment_installments')
+          .select('payment_id, order_id')
+          .eq('id', installmentId)
+          .maybeSingle();
+
+      if (installment == null) {
+        throw Exception('Installment not found');
+      }
+
+      await _supabase
+          .from('payment_installments')
+          .update(updateData)
+          .eq('id', installmentId);
+
+      // Get all installments for this payment
+      final allInstallments = await _supabase
+          .from('payment_installments')
+          .select('status')
+          .eq('payment_id', installment['payment_id']);
+
+      final allPaid = (allInstallments as List).every((inst) => inst['status'] == 'paid');
+      
+      // Update main payment status based on installment statuses
+      String? newPaymentStatus;
+      if (allPaid) {
+        newPaymentStatus = 'paid';
+      } else {
+        // Check if any installment is failed/overdue
+        final hasFailed = (allInstallments as List).any((inst) => 
+          inst['status'] == 'overdue' || inst['status'] == 'cancelled'
+        );
+        if (hasFailed) {
+          // Don't automatically set to failed, keep current status unless all are failed
+          final allFailed = (allInstallments as List).every((inst) => 
+            inst['status'] == 'overdue' || inst['status'] == 'cancelled'
+          );
+          if (allFailed) {
+            newPaymentStatus = 'failed';
+          }
+        }
+      }
+
+      if (newPaymentStatus != null) {
+        final paymentUpdateData = <String, dynamic>{
+          'payment_status': newPaymentStatus,
+          'updated_at': DateTime.now().toIso8601String(),
+        };
+
+        if (newPaymentStatus == 'paid') {
+          paymentUpdateData['paid_at'] = DateTime.now().toIso8601String();
+        }
+
+        // Update main payment status
+        await _supabase
+            .from('payments')
+            .update(paymentUpdateData)
+            .eq('id', installment['payment_id']);
+
+        // Update order payment status
+        await _supabase
+            .from('orders')
+            .update({
+              'payment_status': newPaymentStatus == 'paid' ? 'paid' : 'pending',
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', installment['order_id']);
+      }
+    } catch (e) {
+      throw Exception('Failed to update installment status: $e');
     }
   }
 
@@ -210,9 +413,9 @@ class AdminPaymentService {
         totalAmount += amount;
 
         final paymentStatus = payment['payment_status'] as String?;
-        if (paymentStatus == 'completed' || paymentStatus == 'verified') {
+        if (paymentStatus == 'completed' || paymentStatus == 'verified' || paymentStatus == 'paid') {
           verifiedAmount += amount;
-        } else if (paymentStatus == 'pending') {
+        } else if (paymentStatus == 'pending' || paymentStatus == 'submitted' || paymentStatus == 'processing') {
           pendingAmount += amount;
         }
       }
@@ -220,9 +423,15 @@ class AdminPaymentService {
       final stats = {
         'total': payments.length,
         'verified': payments.where((p) => 
-          p['payment_status'] == 'completed' || p['payment_status'] == 'verified'
+          p['payment_status'] == 'completed' || 
+          p['payment_status'] == 'verified' || 
+          p['payment_status'] == 'paid'
         ).length,
-        'pending': payments.where((p) => p['payment_status'] == 'pending').length,
+        'pending': payments.where((p) => 
+          p['payment_status'] == 'pending' || 
+          p['payment_status'] == 'submitted' || 
+          p['payment_status'] == 'processing'
+        ).length,
         'processing': payments.where((p) => p['payment_status'] == 'processing').length,
         'failed': payments.where((p) => p['payment_status'] == 'failed').length,
         'refunded': payments.where((p) => p['payment_status'] == 'refunded').length,

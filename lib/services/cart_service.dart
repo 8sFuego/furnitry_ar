@@ -167,6 +167,28 @@ class CartService {
     }
   }
 
+  // Remove selected items from cart
+  Future<void> removeSelectedItems(List<String> cartItemIds) async {
+    if (currentUserId == null) {
+      throw Exception('User not authenticated');
+    }
+
+    if (cartItemIds.isEmpty) {
+      return;
+    }
+
+    try {
+      final cartId = await _getOrCreateCart();
+      await _supabase
+          .from('cart_items')
+          .delete()
+          .eq('cart_id', cartId)
+          .inFilter('id', cartItemIds);
+    } catch (e) {
+      rethrow;
+    }
+  }
+
   // Calculate cart total
   double calculateCartTotal(Map<String, dynamic> cart) {
     final items = cart['cart_items'] as List? ?? [];

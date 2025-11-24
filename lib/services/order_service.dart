@@ -15,6 +15,7 @@ class OrderService {
     double shippingCost = 0.0,
     String? deliveryMethod,
     String? notes,
+    List<String>? selectedCartItemIds,
   }) async {
     if (currentUserId == null) {
       throw Exception('User not authenticated');
@@ -35,14 +36,21 @@ class OrderService {
       final cartId = cartResponse['id'] as String;
 
       // Get cart items with furniture separately (PostgREST relationship detection issue)
-      final cartItemsResponse = await _supabase
+      var cartItemsQuery = _supabase
           .from('cart_items')
           .select('*, furniture(*)')
           .eq('cart_id', cartId);
 
-      final cartItems = cartItemsResponse as List;
+      // Filter to selected items if provided
+      if (selectedCartItemIds != null && selectedCartItemIds.isNotEmpty) {
+        cartItemsQuery = cartItemsQuery.inFilter('id', selectedCartItemIds);
+      }
+
+      final cartItems = await cartItemsQuery;
       if (cartItems.isEmpty) {
-        throw Exception('Cart is empty');
+        throw Exception(selectedCartItemIds != null && selectedCartItemIds.isNotEmpty
+            ? 'No selected items found in cart'
+            : 'Cart is empty');
       }
 
       // Calculate totals
@@ -114,11 +122,9 @@ class OrderService {
           .eq('id', furnitureId);
       }
 
-      // Clear cart after order creation
-      await _supabase
-          .from('cart_items')
-          .delete()
-          .eq('cart_id', cartId);
+      // Remove only selected items from cart after order creation
+      // Note: This is handled in checkout screen to avoid duplicate logic
+      // The checkout screen will remove selected items after successful order creation
 
       // Return order with items
       final order = await _supabase

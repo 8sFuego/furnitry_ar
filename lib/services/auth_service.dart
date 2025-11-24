@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
@@ -64,9 +65,39 @@ class AuthService {
   }
 
   // Reset password
-  Future<void> resetPassword(String email) async {
+  Future<void> resetPassword(String email, {String? redirectTo}) async {
     try {
-      await _supabase.auth.resetPasswordForEmail(email);
+      await _supabase.auth.resetPasswordForEmail(
+        email,
+        redirectTo: redirectTo,
+      );
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Update password (used after password reset)
+  Future<void> updatePassword(String newPassword) async {
+    try {
+      await _supabase.auth.updateUser(
+        UserAttributes(password: newPassword),
+      );
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Set session from tokens (used for deep linking)
+  // Supabase handles password reset tokens via URL fragments
+  // This method constructs the URL and uses recoverSession to set the session
+  Future<void> setSessionFromTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    try {
+      // Construct URL with tokens in hash fragment (Supabase format)
+      final url = 'furnitryar://reset-password#access_token=$accessToken&refresh_token=$refreshToken&type=recovery';
+      await _supabase.auth.recoverSession(url);
     } catch (e) {
       rethrow;
     }
@@ -85,6 +116,8 @@ class AuthService {
 
       return response;
     } catch (e) {
+      // Log the error for debugging but don't throw
+      debugPrint('Error getting user profile: $e');
       return null;
     }
   }

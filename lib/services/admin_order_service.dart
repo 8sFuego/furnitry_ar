@@ -66,12 +66,41 @@ class AdminOrderService {
   // Update order status
   Future<void> updateOrderStatus(String orderId, String status) async {
     try {
+      final updateData = <String, dynamic>{
+        'status': status,
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+
+      // Update production_status based on order status to pass down to other roles
+      String productionStatus;
+      switch (status.toLowerCase()) {
+        case 'confirmed':
+          productionStatus = 'pending'; // Ready for production assignment
+          break;
+        case 'processing':
+          productionStatus = 'in_production'; // In production
+          break;
+        case 'shipped':
+          productionStatus = 'shipped'; // Already shipped
+          break;
+        case 'delivered':
+          productionStatus = 'shipped'; // Already shipped (delivered is final)
+          // Set delivered_at timestamp
+          updateData['delivered_at'] = DateTime.now().toIso8601String();
+          break;
+        case 'cancelled':
+          productionStatus = 'not_required'; // Cancelled orders don't need production
+          break;
+        default:
+          // For 'pending', keep production_status as is or set to 'not_required'
+          productionStatus = 'not_required';
+      }
+
+      updateData['production_status'] = productionStatus;
+
       await _supabase
           .from('orders')
-          .update({
-            'status': status,
-            'updated_at': DateTime.now().toIso8601String(),
-          })
+          .update(updateData)
           .eq('id', orderId);
     } catch (e) {
       throw Exception('Failed to update order status: $e');

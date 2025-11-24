@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import 'welcome_screen.dart';
@@ -38,10 +39,19 @@ class _HomeScreenState extends State<HomeScreen> {
         _userProfile = profile;
         _isLoadingProfile = false;
       });
+      
+      // If profile doesn't exist, it's okay - user can still use the app
+      // The profile might be created later or the user might need to complete registration
+      if (profile == null) {
+        debugPrint('Warning: User profile not found in database');
+      }
     } catch (e) {
+      debugPrint('Error loading user profile: $e');
       setState(() {
         _isLoadingProfile = false;
       });
+      // Don't show error to user - allow them to use the app
+      // Profile might be missing due to database issues
     }
   }
 
@@ -102,17 +112,26 @@ class _HomeScreenState extends State<HomeScreen> {
                      user?.email?.split('@')[0] ?? 
                      'User';
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('FurniTry AR'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: _handleLogout,
-            tooltip: 'Logout',
-          ),
-        ],
-      ),
+    return PopScope(
+      canPop: false, // Prevent back button navigation
+      onPopInvoked: (didPop) {
+        // If back button is pressed, do nothing (user must logout)
+        if (didPop) {
+          // This shouldn't happen, but just in case
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('FurniTry AR'),
+          automaticallyImplyLeading: false, // Disable back arrow
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.logout),
+              onPressed: _handleLogout,
+              tooltip: 'Logout',
+            ),
+          ],
+        ),
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -433,6 +452,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

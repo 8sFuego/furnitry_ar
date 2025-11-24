@@ -11,7 +11,9 @@ import 'order_tracking_screen.dart';
 import 'addresses_list_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
-  const CheckoutScreen({super.key});
+  final List<String>? selectedCartItemIds;
+  
+  const CheckoutScreen({super.key, this.selectedCartItemIds});
 
   @override
   State<CheckoutScreen> createState() => _CheckoutScreenState();
@@ -437,6 +439,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    // Filter cart items to only selected ones if provided
+    final allItems = _cart!['cart_items'] as List? ?? [];
+    final selectedItems = widget.selectedCartItemIds != null
+        ? allItems.where((item) => widget.selectedCartItemIds!.contains(item['id'] as String)).toList()
+        : allItems;
+
+    if (selectedItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No items selected for checkout'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     if (_referenceNumberController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -462,7 +480,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     });
 
     try {
-      final subtotal = _cartService.calculateCartTotal(_cart!);
+      // Calculate subtotal from selected items only
+      double subtotal = 0.0;
+      for (var item in selectedItems) {
+        final furniture = item['furniture'] as Map<String, dynamic>?;
+        if (furniture != null) {
+          final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
+          final quantity = (item['quantity'] as int?) ?? 0;
+          subtotal += price * quantity;
+        }
+      }
       final shippingCost = 0.0; // Free shipping - shop will determine actual cost based on product readiness
       final total = subtotal + shippingCost;
       // Payment amount is always the amount to pay now (full or first payment)
@@ -529,7 +556,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         }
       }
 
-      // Create order
+      // Create order with selected items
       final order = await _orderService.createOrder(
         shippingAddress: shippingAddress,
         billingAddress: billingAddress,
@@ -538,6 +565,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         shippingCost: shippingCost,
         deliveryMethod: _deliveryMethod,
         notes: _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
+        selectedCartItemIds: widget.selectedCartItemIds,
       );
 
       // Create payment record
@@ -551,6 +579,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         referenceNumber: _referenceNumberController.text.trim(),
         proofImageUrl: proofImageUrl,
       );
+
+      // Remove only selected items from cart after successful order creation
+      if (widget.selectedCartItemIds != null && widget.selectedCartItemIds!.isNotEmpty) {
+        await _cartService.removeSelectedItems(widget.selectedCartItemIds!);
+      }
 
       if (mounted) {
         Navigator.of(context).pushAndRemoveUntil(
@@ -601,8 +634,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       );
     }
 
-    final items = _cart!['cart_items'] as List? ?? [];
-    final subtotal = _cartService.calculateCartTotal(_cart!);
+    // Filter cart items to only selected ones if provided
+    final allItems = _cart!['cart_items'] as List? ?? [];
+    final items = widget.selectedCartItemIds != null
+        ? allItems.where((item) => widget.selectedCartItemIds!.contains(item['id'] as String)).toList()
+        : allItems;
+
+    if (items.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Checkout')),
+        body: const Center(
+          child: Text('No items selected for checkout'),
+        ),
+      );
+    }
+
+    // Calculate subtotal from selected items only
+    double subtotal = 0.0;
+    for (var item in items) {
+      final furniture = item['furniture'] as Map<String, dynamic>?;
+      if (furniture != null) {
+        final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
+        final quantity = (item['quantity'] as int?) ?? 0;
+        subtotal += price * quantity;
+      }
+    }
     final shippingCost = 0.0; // Free shipping - shop will determine actual cost based on product readiness
     final total = subtotal + shippingCost;
     // Payment amount is always the amount to pay now (full or first payment)

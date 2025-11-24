@@ -3,9 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config/supabase_config.dart';
+import 'services/deep_link_service.dart';
+import 'services/session_service.dart';
 import 'screens/welcome_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/register_screen.dart';
+import 'screens/forgot_password_screen.dart';
+import 'screens/set_new_password_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/addresses_list_screen.dart';
 import 'screens/address_form_screen.dart';
@@ -54,6 +58,11 @@ void main() async {
     await Supabase.initialize(
       url: SupabaseConfig.supabaseUrl,
       anonKey: SupabaseConfig.supabaseAnonKey,
+      authOptions: const FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+        // Enable automatic deep link handling for password reset
+        autoRefreshToken: true,
+      ),
     );
   } catch (e) {
     debugPrint('Error initializing Supabase: $e');
@@ -69,12 +78,91 @@ void main() async {
 }
 
 // Customer Mobile App (Android)
-class CustomerMobileApp extends StatelessWidget {
+class CustomerMobileApp extends StatefulWidget {
   const CustomerMobileApp({super.key});
+
+  @override
+  State<CustomerMobileApp> createState() => _CustomerMobileAppState();
+}
+
+class _CustomerMobileAppState extends State<CustomerMobileApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  final _deepLinkService = DeepLinkService();
+  final _sessionService = SessionService();
+  bool _hasReceivedPasswordResetLink = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeServices();
+  }
+
+  @override
+  void dispose() {
+    _deepLinkService.dispose();
+    _sessionService.dispose();
+    super.dispose();
+  }
+
+  void _initializeServices() {
+    // Initialize session service first
+    _sessionService.initialize();
+    
+    // Initialize deep link service
+    _deepLinkService.initialize();
+    
+    // Check if we already received a password reset link (from initial link)
+    _hasReceivedPasswordResetLink = _deepLinkService.hasReceivedPasswordResetLink;
+    
+    // Listen to deep link stream - track when we receive a password reset link
+    _deepLinkService.deepLinkStream.listen((uri) {
+      if (_deepLinkService.isPasswordResetLink(uri)) {
+        debugPrint('Password reset deep link detected: $uri');
+        _hasReceivedPasswordResetLink = true;
+        // The session service will handle the navigation via auth state changes
+      }
+    });
+
+    // Listen to session state changes - only navigate if we received a password reset link
+    _sessionService.sessionStream.listen((sessionState) {
+      // Only navigate if we actually received a password reset link
+      if (sessionState is SessionStatePasswordRecovery && _hasReceivedPasswordResetLink) {
+        debugPrint('Password recovery session detected, navigating to set new password screen');
+        _navigateToSetPassword();
+      }
+    });
+  }
+
+  void _navigateToSetPassword() {
+    // Ensure the widget tree is ready
+    WidgetsBinding.instance.ensureVisualUpdate();
+    
+    // Use multiple callbacks to ensure navigation happens
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Add a small delay to ensure the app is fully ready
+      Future.delayed(const Duration(milliseconds: 100), () {
+        final navigator = _navigatorKey.currentState;
+        if (navigator != null && navigator.mounted) {
+          debugPrint('Navigating to set new password screen');
+          navigator.pushNamedAndRemoveUntil(
+            '/set-new-password',
+            (route) => false,
+          );
+        } else {
+          debugPrint('Navigator not ready, retrying...');
+          // Retry after a longer delay
+          Future.delayed(const Duration(milliseconds: 500), () {
+            _navigateToSetPassword();
+          });
+        }
+      });
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'FurniTry AR',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -107,6 +195,15 @@ class CustomerMobileApp extends StatelessWidget {
         '/welcome': (context) => const WelcomeScreen(),
         '/login': (context) => const LoginScreen(),
         '/register': (context) => const RegisterScreen(),
+        '/forgot-password': (context) => const ForgotPasswordScreen(),
+        '/set-new-password': (context) {
+          final args = ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>?;
+          return SetNewPasswordScreen(
+            accessToken: args?['accessToken'],
+            refreshToken: args?['refreshToken'],
+            type: args?['type'],
+          );
+        },
         '/home': (context) => const HomeScreen(),
         '/addresses': (context) => const AddressesListScreen(),
         '/address/add': (context) => const AddressFormScreen(),
@@ -121,15 +218,44 @@ class CustomerMobileApp extends StatelessWidget {
 }
 
 // Customer Mobile App Auth Wrapper
-class CustomerAuthWrapper extends StatelessWidget {
+class CustomerAuthWrapper extends StatefulWidget {
   const CustomerAuthWrapper({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final authService = AuthService();
+  State<CustomerAuthWrapper> createState() => _CustomerAuthWrapperState();
+}
 
-    // Check if user is already logged in
-    if (authService.isLoggedIn) {
+class _CustomerAuthWrapperState extends State<CustomerAuthWrapper> {
+  final _authService = AuthService();
+  bool _isCheckingSession = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkSessionState();
+  }
+
+  Future<void> _checkSessionState() async {
+    // Small delay to ensure everything is initialized
+    await Future.delayed(const Duration(milliseconds: 300));
+    
+    if (mounted) {
+      setState(() {
+        _isCheckingSession = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isCheckingSession) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // Check if user is already logged in - show home screen
+    if (_authService.isLoggedIn) {
       return const HomeScreen();
     }
 

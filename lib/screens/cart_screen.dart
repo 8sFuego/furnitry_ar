@@ -15,6 +15,7 @@ class _CartScreenState extends State<CartScreen> {
   Map<String, dynamic>? _cart;
   bool _isLoading = true;
   bool _isUpdating = false;
+  Set<String> _selectedItemIds = {};
 
   @override
   void initState() {
@@ -31,6 +32,9 @@ class _CartScreenState extends State<CartScreen> {
       final cart = await _cartService.getCart();
       setState(() {
         _cart = cart;
+        // Initialize all items as selected by default
+        final items = cart['cart_items'] as List? ?? [];
+        _selectedItemIds = items.map((item) => item['id'] as String).toSet();
         _isLoading = false;
       });
     } catch (e) {
@@ -210,6 +214,52 @@ class _CartScreenState extends State<CartScreen> {
     );
   }
 
+  void _toggleItemSelection(String cartItemId) {
+    setState(() {
+      if (_selectedItemIds.contains(cartItemId)) {
+        _selectedItemIds.remove(cartItemId);
+      } else {
+        _selectedItemIds.add(cartItemId);
+      }
+    });
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      final items = _cart?['cart_items'] as List? ?? [];
+      if (_selectedItemIds.length == items.length) {
+        // Deselect all
+        _selectedItemIds.clear();
+      } else {
+        // Select all
+        _selectedItemIds = items.map((item) => item['id'] as String).toSet();
+      }
+    });
+  }
+
+  double _calculateSelectedTotal() {
+    if (_cart == null) return 0.0;
+    final items = _cart!['cart_items'] as List? ?? [];
+    double total = 0.0;
+
+    for (var item in items) {
+      if (_selectedItemIds.contains(item['id'] as String)) {
+        final furniture = item['furniture'] as Map<String, dynamic>?;
+        if (furniture != null) {
+          final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
+          final quantity = (item['quantity'] as int?) ?? 0;
+          total += price * quantity;
+        }
+      }
+    }
+
+    return total;
+  }
+
+  List<String> _getSelectedItemIds() {
+    return _selectedItemIds.toList();
+  }
+
   Widget _buildCartContent() {
     final items = _cart?['cart_items'] as List? ?? [];
 
@@ -255,10 +305,38 @@ class _CartScreenState extends State<CartScreen> {
       );
     }
 
-    final total = _cartService.calculateCartTotal(_cart!);
+    final selectedTotal = _calculateSelectedTotal();
+    final allSelected = items.isNotEmpty && _selectedItemIds.length == items.length;
 
     return Column(
       children: [
+        // Select All Header
+        if (items.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border(
+                bottom: BorderSide(color: Colors.grey.shade200),
+              ),
+            ),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: allSelected,
+                  onChanged: (value) => _toggleSelectAll(),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Select All (${_selectedItemIds.length}/${items.length})',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: RefreshIndicator(
             onRefresh: _loadCart,
@@ -293,21 +371,45 @@ class _CartScreenState extends State<CartScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Total',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.brown.shade700,
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Selected Items Total',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                      Text(
+                        'Total',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.brown.shade700,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    '₱${total.toStringAsFixed(2)}',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.brown.shade700,
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '${_selectedItemIds.length} item${_selectedItemIds.length != 1 ? 's' : ''}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                      Text(
+                        '₱${selectedTotal.toStringAsFixed(2)}',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.brown.shade700,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -315,13 +417,16 @@ class _CartScreenState extends State<CartScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: _isUpdating
+                  onPressed: (_isUpdating || _selectedItemIds.isEmpty)
                       ? null
                       : () {
+                          final selectedIds = _getSelectedItemIds();
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) => const CheckoutScreen(),
+                              builder: (context) => CheckoutScreen(
+                                selectedCartItemIds: selectedIds,
+                              ),
                             ),
                           ).then((_) => _loadCart());
                         },
@@ -333,9 +438,11 @@ class _CartScreenState extends State<CartScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  child: const Text(
-                    'Proceed to Checkout',
-                    style: TextStyle(
+                  child: Text(
+                    _selectedItemIds.isEmpty
+                        ? 'Select Items to Checkout'
+                        : 'Proceed to Checkout (${_selectedItemIds.length})',
+                    style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
@@ -359,6 +466,7 @@ class _CartScreenState extends State<CartScreen> {
     final firstImage = imageUrls != null && imageUrls.isNotEmpty ? imageUrls[0] : null;
     final furnitureId = furniture['id'] as String;
     final furnitureName = furniture['name'] as String? ?? 'Unknown';
+    final isSelected = _selectedItemIds.contains(cartItemId);
     
     // Determine button states
     final canDecrease = quantity > 1;
@@ -369,6 +477,9 @@ class _CartScreenState extends State<CartScreen> {
       elevation: 2,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
+        side: isSelected
+            ? BorderSide(color: Colors.brown.shade700, width: 2)
+            : BorderSide.none,
       ),
       child: InkWell(
         onTap: () {
@@ -385,6 +496,14 @@ class _CartScreenState extends State<CartScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Checkbox
+              Checkbox(
+                value: isSelected,
+                onChanged: (value) {
+                  _toggleItemSelection(cartItemId);
+                },
+              ),
+              const SizedBox(width: 8),
               // Image
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
