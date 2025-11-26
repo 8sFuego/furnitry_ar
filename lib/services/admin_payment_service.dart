@@ -257,14 +257,10 @@ class AdminPaymentService {
         }
 
         // If payment is paid, update order payment status
-        if (mappedStatus == 'paid' && payment['order_id'] != null) {
-          await _supabase
-              .from('orders')
-              .update({
-                'payment_status': 'paid',
-                'updated_at': DateTime.now().toIso8601String(),
-              })
-              .eq('id', payment['order_id']);
+        if (mappedStatus == 'paid' &&
+            payment['order_id'] != null &&
+            payment['payment_type'] != 'installment') {
+          await _markOrderAsFullyPaid(payment['order_id'] as String);
         }
       }
     } catch (e) {
@@ -451,6 +447,38 @@ class AdminPaymentService {
     } catch (e) {
       throw Exception('Failed to fetch payment stats: $e');
     }
+  }
+
+  Future<void> _markOrderAsFullyPaid(String orderId) async {
+    final now = DateTime.now().toIso8601String();
+
+    await _supabase
+        .from('payment_installments')
+        .update({
+          'status': 'paid',
+          'paid_at': now,
+          'updated_at': now,
+        })
+        .eq('order_id', orderId)
+        .neq('status', 'paid');
+
+    await _supabase
+        .from('payments')
+        .update({
+          'payment_status': 'paid',
+          'paid_at': now,
+          'updated_at': now,
+        })
+        .eq('order_id', orderId)
+        .neq('payment_status', 'paid');
+
+    await _supabase
+        .from('orders')
+        .update({
+          'payment_status': 'paid',
+          'updated_at': now,
+        })
+        .eq('id', orderId);
   }
 }
 

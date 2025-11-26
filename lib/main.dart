@@ -25,6 +25,7 @@ import 'screens/admin/custom_designs_management_screen.dart';
 import 'screens/admin/orders_management_screen.dart';
 import 'screens/admin/payments_management_screen.dart';
 import 'screens/admin/payment_qr_codes_management_screen.dart';
+import 'screens/admin/warranties_management_screen.dart';
 import 'screens/admin/shipping_management_screen.dart';
 import 'screens/quality_controller/quality_controller_home_screen.dart';
 import 'screens/quality_controller/quality_items_list_screen.dart';
@@ -377,6 +378,7 @@ class AdminWebApp extends StatelessWidget {
         '/admin/orders': (context) => const OrdersManagementScreen(),
         '/admin/payments': (context) => const PaymentsManagementScreen(),
         '/admin/payment-qr-codes': (context) => const PaymentQRCodesManagementScreen(),
+        '/admin/warranties': (context) => const WarrantiesManagementScreen(),
         '/admin/shipping': (context) => const ShippingManagementScreen(),
         // Quality Controller routes
         '/quality-controller/home': (context) => const QualityControllerHomeScreen(),

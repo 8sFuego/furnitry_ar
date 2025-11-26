@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../services/auth_service.dart';
 import '../services/sms_service.dart';
 import '../services/security_code_service.dart';
+import '../services/recovery_code_service.dart';
 
 class ForgotPasswordSecurityCodeScreen extends StatefulWidget {
   const ForgotPasswordSecurityCodeScreen({super.key});
@@ -21,6 +22,7 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
   final _authService = AuthService();
   final _smsService = SmsService();
   final _securityCodeService = SecurityCodeService();
+  final _recoveryCodeService = RecoveryCodeService();
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
@@ -280,10 +282,16 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
       return;
     }
 
-    if (_securityCodeController.text.length != 6) {
+    final code = _securityCodeController.text.trim().toUpperCase();
+
+    // Check if it's a recovery code (8 characters) or security code (6 digits)
+    final isRecoveryCode = code.length == 8 && !code.contains(RegExp(r'[^A-Z0-9]'));
+    final isSecurityCode = code.length == 6 && code.contains(RegExp(r'^[0-9]+$'));
+
+    if (!isRecoveryCode && !isSecurityCode) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Security code must be 6 digits'),
+          content: Text('Please enter a valid 6-digit security code or 8-character recovery code'),
           backgroundColor: Colors.red,
         ),
       );
@@ -295,14 +303,19 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
     });
 
     try {
-      final phoneNumber = _phoneNumberController.text.trim();
-      final code = _securityCodeController.text;
+      String? email;
 
-      // Verify code from database and get user's email
-      final email = await _securityCodeService.verifySecurityCode(
-        phoneNumber: phoneNumber,
-        code: code,
-      );
+      if (isRecoveryCode) {
+        // Verify recovery code
+        email = await _recoveryCodeService.verifyRecoveryCodeForPasswordReset(code);
+      } else {
+        // Verify security code
+        final phoneNumber = _phoneNumberController.text.trim();
+        email = await _securityCodeService.verifySecurityCode(
+          phoneNumber: phoneNumber,
+          code: code,
+        );
+      }
 
       if (mounted) {
         setState(() {
@@ -315,15 +328,17 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
             _codeVerified = true;
           });
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Code verified successfully!'),
+            SnackBar(
+              content: Text(isRecoveryCode 
+                ? 'Recovery code verified successfully!'
+                : 'Security code verified successfully!'),
               backgroundColor: Colors.green,
             ),
           );
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Invalid or expired security code. Please try again.'),
+              content: Text('Invalid or expired code. Please try again.'),
               backgroundColor: Colors.red,
             ),
           );
@@ -485,8 +500,8 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
                     _codeVerified
                         ? 'Enter your new password'
                         : _codeSent
-                            ? 'Enter the security code sent to your phone'
-                            : 'Enter your phone number to receive a security code via SMS',
+                            ? 'Enter the security code sent to your phone or a recovery code'
+                            : 'Enter your phone number to receive a security code via SMS, or use a recovery code',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 16,
@@ -582,14 +597,17 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
                     if (_codeSent) ...[
                       const SizedBox(height: 20),
 
-                      // Security Code Field
+                      // Security Code or Recovery Code Field
                       TextFormField(
                         controller: _securityCodeController,
-                        keyboardType: TextInputType.number,
+                        keyboardType: TextInputType.text,
+                        textCapitalization: TextCapitalization.characters,
                         style: const TextStyle(color: Colors.white),
                         decoration: InputDecoration(
-                          labelText: 'Security Code',
+                          labelText: 'Security Code or Recovery Code',
+                          hintText: '6-digit code or 8-character recovery code',
                           labelStyle: TextStyle(color: Colors.white.withOpacity(0.8)),
+                          hintStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
                           prefixIcon: const Icon(Icons.lock_outline, color: Colors.white70),
                           filled: true,
                           fillColor: Colors.white.withOpacity(0.2),
@@ -615,10 +633,13 @@ class _ForgotPasswordSecurityCodeScreenState extends State<ForgotPasswordSecurit
                         ),
                         validator: (value) {
                           if (value == null || value.isEmpty) {
-                            return 'Please enter the security code';
+                            return 'Please enter the code';
                           }
-                          if (value.length != 6) {
-                            return 'Security code must be 6 digits';
+                          final code = value.trim().toUpperCase();
+                          final isRecoveryCode = code.length == 8 && !code.contains(RegExp(r'[^A-Z0-9]'));
+                          final isSecurityCode = code.length == 6 && code.contains(RegExp(r'^[0-9]+$'));
+                          if (!isRecoveryCode && !isSecurityCode) {
+                            return 'Enter 6-digit code or 8-character recovery code';
                           }
                           return null;
                         },

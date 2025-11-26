@@ -95,11 +95,13 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen> {
       _phoneController.text = _profile!['phone_number'] ?? '';
       
       // Role-specific fields
-      final roleData = _profile!['role_data'] as Map<String, dynamic>? ?? {};
-      
+      // For production_team: use separate columns (production_role, supervisor_id, specialization, department)
       if (_userRole == 'production_team') {
-        _departmentController.text = roleData['department'] ?? '';
+        _departmentController.text = _profile!['department'] ?? '';
       }
+      
+      // For other roles: use role_data JSONB
+      final roleData = _profile!['role_data'] as Map<String, dynamic>? ?? {};
       
       if (_userRole == 'delivery_driver') {
         _licenseNumberController.text = roleData['license_number'] ?? '';
@@ -173,15 +175,17 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen> {
     final supabase = _profileService.currentUser;
     if (supabase == null) return;
 
-    final roleData = <String, dynamic>{};
-    
     if (_userRole == 'production_team') {
-      if (_departmentController.text.trim().isNotEmpty) {
-        roleData['department'] = _departmentController.text.trim();
-      }
-    }
-    
-    if (_userRole == 'delivery_driver') {
+      // Use separate columns for production_team organizational roles
+      await _profileService.updateProductionRole(
+        department: _departmentController.text.trim().isEmpty 
+            ? null 
+            : _departmentController.text.trim(),
+      );
+    } else if (_userRole == 'delivery_driver') {
+      // Use role_data JSONB for delivery_driver (license_number, vehicle_info)
+      final roleData = <String, dynamic>{};
+      
       if (_licenseNumberController.text.trim().isNotEmpty) {
         roleData['license_number'] = _licenseNumberController.text.trim();
       }
@@ -200,14 +204,14 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen> {
       if (vehicleInfo.isNotEmpty) {
         roleData['vehicle_info'] = vehicleInfo;
       }
-    }
-    
-    if (roleData.isNotEmpty) {
-      // Get current role_data and merge
-      final currentRoleData = _profile?['role_data'] as Map<String, dynamic>? ?? {};
-      final updatedRoleData = {...currentRoleData, ...roleData};
       
-      await _profileService.updateRoleData(updatedRoleData);
+      if (roleData.isNotEmpty) {
+        // Get current role_data and merge
+        final currentRoleData = _profile?['role_data'] as Map<String, dynamic>? ?? {};
+        final updatedRoleData = {...currentRoleData, ...roleData};
+        
+        await _profileService.updateRoleData(updatedRoleData);
+      }
     }
   }
 

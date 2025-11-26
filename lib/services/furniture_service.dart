@@ -22,44 +22,124 @@ class FurnitureService {
     String? categoryId,
     String? searchQuery,
     bool? featured,
+    double? minPrice,
+    double? maxPrice,
+    String? material,
+    String? finish,
+    String? fabric,
+    String? color,
+    String? brand,
+    bool? inStock,
     int? limit,
     int? offset,
   }) async {
     try {
-      final query = _supabase
+      // Build the base query with filters
+      var query = _supabase
           .from('furniture')
           .select('*, categories(*)')
           .eq('is_active', true);
 
-      if (categoryId != null) {
-        query.eq('category_id', categoryId);
+      // Apply category filter if provided
+      if (categoryId != null && categoryId.trim().isNotEmpty) {
+        final trimmedCategoryId = categoryId.trim();
+        query = query.eq('category_id', trimmedCategoryId);
       }
 
+      // Apply featured filter if provided
       if (featured != null && featured) {
-        query.eq('is_featured', true);
+        query = query.eq('is_featured', true);
       }
 
-      if (searchQuery != null && searchQuery.isNotEmpty) {
+      // Apply price range filters
+      if (minPrice != null && minPrice > 0) {
+        query = query.gte('price', minPrice);
+      }
+      if (maxPrice != null && maxPrice > 0) {
+        query = query.lte('price', maxPrice);
+      }
+
+      // Apply material filter
+      if (material != null && material.trim().isNotEmpty) {
+        query = query.ilike('material', '%${material.trim()}%');
+      }
+
+      // Apply finish filter (from product_details JSONB)
+      // Note: Supabase PostgREST doesn't directly support JSONB field filtering
+      // We'll filter on client side after fetching
+      // Store finish filter for client-side filtering
+      
+      // Apply fabric filter (from product_details JSONB)
+      // Note: Supabase PostgREST doesn't directly support JSONB field filtering
+      // We'll filter on client side after fetching
+      // Store fabric filter for client-side filtering
+
+      // Apply color filter
+      if (color != null && color.trim().isNotEmpty) {
+        query = query.ilike('color', '%${color.trim()}%');
+      }
+
+      // Apply brand filter
+      if (brand != null && brand.trim().isNotEmpty) {
+        query = query.ilike('brand', '%${brand.trim()}%');
+      }
+
+      // Apply stock filter
+      if (inStock != null) {
+        if (inStock) {
+          query = query.gt('stock_quantity', 0);
+        } else {
+          query = query.eq('stock_quantity', 0);
+        }
+      }
+
+      // Apply search filter if provided
+      if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+        final trimmedQuery = searchQuery.trim();
         // Full-text search on name and description
-        query.or(
-          'name.ilike.%$searchQuery%,description.ilike.%$searchQuery%',
+        query = query.or(
+          'name.ilike.%$trimmedQuery%,description.ilike.%$trimmedQuery%',
         );
       }
 
-      query.order('is_featured', ascending: false);
-      query.order('created_at', ascending: false);
+      // Apply ordering and pagination
+      var orderedQuery = query.order('is_featured', ascending: false);
+      orderedQuery = orderedQuery.order('created_at', ascending: false);
 
       if (limit != null) {
-        query.limit(limit);
+        orderedQuery = orderedQuery.limit(limit);
       }
 
       if (offset != null && limit != null) {
-        query.range(offset, offset + limit - 1);
+        orderedQuery = orderedQuery.range(offset, offset + limit - 1);
       }
 
-      final response = await query;
+      final response = await orderedQuery;
+      var results = List<Map<String, dynamic>>.from(response);
 
-      return List<Map<String, dynamic>>.from(response);
+      // Client-side filtering for JSONB fields (finish and fabric)
+      // Supabase PostgREST doesn't easily support JSONB field filtering with ilike
+      if (finish != null && finish.trim().isNotEmpty) {
+        final finishValue = finish.trim().toLowerCase();
+        results = results.where((item) {
+          final productDetails = item['product_details'] as Map<String, dynamic>?;
+          if (productDetails == null) return false;
+          final itemFinish = productDetails['finish']?.toString().toLowerCase() ?? '';
+          return itemFinish.contains(finishValue);
+        }).toList();
+      }
+
+      if (fabric != null && fabric.trim().isNotEmpty) {
+        final fabricValue = fabric.trim().toLowerCase();
+        results = results.where((item) {
+          final productDetails = item['product_details'] as Map<String, dynamic>?;
+          if (productDetails == null) return false;
+          final itemFabric = productDetails['fabric']?.toString().toLowerCase() ?? '';
+          return itemFabric.contains(fabricValue);
+        }).toList();
+      }
+
+      return results;
     } catch (e) {
       rethrow;
     }
@@ -94,6 +174,36 @@ class FurnitureService {
   // Search furniture
   Future<List<Map<String, dynamic>>> searchFurniture(String query, {int? limit}) async {
     return getFurniture(searchQuery: query, limit: limit);
+  }
+
+  // Get material by ID
+  Future<Map<String, dynamic>?> getMaterialById(String materialId) async {
+    try {
+      final response = await _supabase
+          .from('materials')
+          .select()
+          .eq('id', materialId)
+          .eq('is_active', true)
+          .maybeSingle();
+      return response;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Get multiple materials by IDs
+  Future<List<Map<String, dynamic>>> getMaterialsByIds(List<String> materialIds) async {
+    if (materialIds.isEmpty) return [];
+    try {
+      final response = await _supabase
+          .from('materials')
+          .select()
+          .inFilter('id', materialIds)
+          .eq('is_active', true);
+      return List<Map<String, dynamic>>.from(response);
+    } catch (e) {
+      return [];
+    }
   }
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/cart_service.dart';
 import 'furniture_detail_screen.dart';
 import 'checkout_screen.dart';
+import 'browse_screen.dart';
 
 class CartScreen extends StatefulWidget {
   const CartScreen({super.key});
@@ -24,12 +25,14 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Future<void> _loadCart() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
     });
 
     try {
       final cart = await _cartService.getCart();
+      if (!mounted) return;
       setState(() {
         _cart = cart;
         // Initialize all items as selected by default
@@ -38,6 +41,7 @@ class _CartScreenState extends State<CartScreen> {
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
@@ -291,7 +295,14 @@ class _CartScreenState extends State<CartScreen> {
             ),
             const SizedBox(height: 32),
             ElevatedButton.icon(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () {
+                Navigator.pushReplacement(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const BrowseScreen(),
+                  ),
+                );
+              },
               icon: const Icon(Icons.shopping_bag),
               label: const Text('Browse Furniture'),
               style: ElevatedButton.styleFrom(
@@ -559,50 +570,55 @@ class _CartScreenState extends State<CartScreen> {
                     ),
                     const SizedBox(height: 8),
                     // Quantity Controls
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: Icon(
-                            Icons.remove_circle_outline,
-                            size: 20,
-                            color: canDecrease ? null : Colors.grey.shade400,
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          IconButton(
+                            icon: Icon(
+                              Icons.remove_circle_outline,
+                              size: 20,
+                              color: canDecrease ? null : Colors.grey.shade400,
+                            ),
+                            onPressed: (_isUpdating || !canDecrease)
+                                ? null
+                                : () => _updateQuantity(cartItemId, quantity - 1, stockQuantity: stockQuantity),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            iconSize: 20,
                           ),
-                          onPressed: (_isUpdating || !canDecrease)
-                              ? null
-                              : () => _updateQuantity(cartItemId, quantity - 1, stockQuantity: stockQuantity),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          iconSize: 20,
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: Colors.grey.shade300),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            quantity.toString(),
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: Colors.grey.shade300),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              quantity.toString(),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.add_circle_outline,
-                            size: 20,
-                            color: canIncrease ? null : Colors.grey.shade400,
+                          IconButton(
+                            icon: Icon(
+                              Icons.add_circle_outline,
+                              size: 20,
+                              color: canIncrease ? null : Colors.grey.shade400,
+                            ),
+                            onPressed: (_isUpdating || !canIncrease)
+                                ? null
+                                : () => _updateQuantity(cartItemId, quantity + 1, stockQuantity: stockQuantity),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            iconSize: 20,
                           ),
-                          onPressed: (_isUpdating || !canIncrease)
-                              ? null
-                              : () => _updateQuantity(cartItemId, quantity + 1, stockQuantity: stockQuantity),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          iconSize: 20,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 4),
                     // Item Total Price

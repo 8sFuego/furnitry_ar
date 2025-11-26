@@ -6,6 +6,11 @@ class CartService {
   // Get current user ID
   String? get currentUserId => _supabase.auth.currentUser?.id;
 
+  // Get or create cart for current user (public method for external use)
+  Future<String> getOrCreateCartId() async {
+    return await _getOrCreateCart();
+  }
+
   // Get or create cart for current user
   Future<String> _getOrCreateCart() async {
     if (currentUserId == null) {

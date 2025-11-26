@@ -16,11 +16,113 @@ class AuthService {
   // Stream of auth state changes
   Stream<AuthState> get authStateChanges => _supabase.auth.onAuthStateChange;
 
+  // Check if email already exists
+  Future<bool> checkEmailExists(String email) async {
+    try {
+      final normalizedEmail = email.trim().toLowerCase();
+      if (normalizedEmail.isEmpty) return false;
+      
+      // Check in users table (case-insensitive comparison)
+      final allUsers = await _supabase
+          .from('users')
+          .select('email');
+      
+      for (var user in allUsers) {
+        final dbEmail = (user['email'] as String? ?? '').trim().toLowerCase();
+        if (dbEmail == normalizedEmail) {
+          return true;
+        }
+      }
+      return false;
+    } catch (e) {
+      debugPrint('Error checking email: $e');
+      return false;
+    }
+  }
+
+  // Check if full name already exists
+  Future<bool> checkFullNameExists(String fullName) async {
+    try {
+      final normalizedName = fullName.trim();
+      if (normalizedName.isEmpty) return false;
+      
+      // Get all full names and check case-insensitive
+      final allUsers = await _supabase
+          .from('users')
+          .select('full_name')
+          .not('full_name', 'is', null);
+      
+      for (var user in allUsers) {
+        final dbName = (user['full_name'] as String? ?? '').trim();
+        if (dbName.toLowerCase() == normalizedName.toLowerCase()) {
+          return true;
+        }
+      }
+      return false;
+    } catch (e) {
+      debugPrint('Error checking full name: $e');
+      return false;
+    }
+  }
+
+  // Check if phone number already exists
+  Future<bool> checkPhoneNumberExists(String phoneNumber) async {
+    try {
+      // Normalize phone number for comparison (remove spaces, dashes, parentheses, plus sign)
+      String normalized = phoneNumber.replaceAll(RegExp(r'[\s\-\(\)]'), '');
+      
+      // Normalize to standard format: remove leading +63 or 63, keep 09 or 9
+      if (normalized.startsWith('+63')) {
+        normalized = normalized.substring(3);
+      } else if (normalized.startsWith('63') && normalized.length == 11) {
+        normalized = normalized.substring(2);
+      }
+      // If starts with 0, remove it
+      if (normalized.startsWith('0')) {
+        normalized = normalized.substring(1);
+      }
+      
+      if (normalized.isEmpty || normalized.length != 9) {
+        return false; // Invalid format
+      }
+      
+      // Get all phone numbers from the database
+      final allUsers = await _supabase
+          .from('users')
+          .select('phone_number')
+          .not('phone_number', 'is', null);
+      
+      // Check each phone number
+      for (var user in allUsers) {
+        var dbPhone = (user['phone_number'] as String? ?? '').replaceAll(RegExp(r'[\s\-\(\)]'), '');
+        
+        // Normalize database phone the same way
+        if (dbPhone.startsWith('+63')) {
+          dbPhone = dbPhone.substring(3);
+        } else if (dbPhone.startsWith('63') && dbPhone.length == 11) {
+          dbPhone = dbPhone.substring(2);
+        }
+        if (dbPhone.startsWith('0')) {
+          dbPhone = dbPhone.substring(1);
+        }
+        
+        if (dbPhone.isNotEmpty && dbPhone == normalized) {
+          return true; // Phone number exists
+        }
+      }
+      return false; // Phone number doesn't exist
+    } catch (e) {
+      debugPrint('Error checking phone number: $e');
+      return false;
+    }
+  }
+
   // Sign up with email and password
   Future<AuthResponse> signUp({
     required String email,
     required String password,
     required String fullName,
+    String? phoneNumber,
   }) async {
     try {
       final response = await _supabase.auth.signUp(
@@ -28,11 +130,22 @@ class AuthService {
         password: password,
         data: {
           'full_name': fullName,
+          if (phoneNumber != null && phoneNumber.isNotEmpty) 'phone_number': phoneNumber,
         },
       );
 
-      // Profile is created automatically by trigger in users table
-      // No need to manually update here
+      // If phone number is provided, update the profile after signup
+      if (phoneNumber != null && phoneNumber.isNotEmpty && response.user != null) {
+        try {
+          await _supabase
+              .from('users')
+              .update({'phone_number': phoneNumber})
+              .eq('id', response.user!.id);
+        } catch (e) {
+          debugPrint('Error updating phone number: $e');
+          // Don't fail registration if phone update fails
+        }
+      }
 
       return response;
     } catch (e) {

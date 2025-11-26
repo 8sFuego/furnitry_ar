@@ -275,6 +275,15 @@ class StorageService {
     }
   }
 
+  // Upload warranty claim image
+  Future<String> uploadWarrantyClaimImage(File imageFile) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'warranty-claims',
+      folder: 'images',
+    );
+  }
+
   // Delete image from storage
   Future<void> deleteImage({
     required String bucketName,

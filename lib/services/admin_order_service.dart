@@ -1,7 +1,10 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'order_workflow_service.dart';
+
 class AdminOrderService {
   final SupabaseClient _supabase = Supabase.instance.client;
+  final OrderWorkflowService _workflowService = OrderWorkflowService();
 
   // Get all orders with optional filters
   Future<List<Map<String, dynamic>>> getAllOrders({
@@ -89,7 +92,8 @@ class AdminOrderService {
           updateData['delivered_at'] = DateTime.now().toIso8601String();
           break;
         case 'cancelled':
-          productionStatus = 'not_required'; // Cancelled orders don't need production
+          productionStatus =
+              'not_required'; // Cancelled orders don't need production
           break;
         default:
           // For 'pending', keep production_status as is or set to 'not_required'
@@ -98,26 +102,23 @@ class AdminOrderService {
 
       updateData['production_status'] = productionStatus;
 
-      await _supabase
-          .from('orders')
-          .update(updateData)
-          .eq('id', orderId);
+      await _supabase.from('orders').update(updateData).eq('id', orderId);
+
+      if (status == 'confirmed' || status == 'processing') {
+        await _workflowService.syncOrderPipeline(orderId);
+      } else if (status == 'cancelled') {
+        await _workflowService.refreshOrderProductionStatus(orderId);
+      }
     } catch (e) {
       throw Exception('Failed to update order status: $e');
     }
   }
 
   // Update order
-  Future<void> updateOrder(
-    String orderId,
-    Map<String, dynamic> updates,
-  ) async {
+  Future<void> updateOrder(String orderId, Map<String, dynamic> updates) async {
     try {
       updates['updated_at'] = DateTime.now().toIso8601String();
-      await _supabase
-          .from('orders')
-          .update(updates)
-          .eq('id', orderId);
+      await _supabase.from('orders').update(updates).eq('id', orderId);
     } catch (e) {
       throw Exception('Failed to update order: $e');
     }
@@ -126,7 +127,9 @@ class AdminOrderService {
   // Get order statistics
   Future<Map<String, dynamic>> getOrderStats() async {
     try {
-      final allOrders = await _supabase.from('orders').select('status, payment_status, total_amount');
+      final allOrders = await _supabase
+          .from('orders')
+          .select('status, payment_status, total_amount');
       final orders = List<Map<String, dynamic>>.from(allOrders);
 
       double totalRevenue = 0;
@@ -146,7 +149,9 @@ class AdminOrderService {
         'cancelled': orders.where((o) => o['status'] == 'cancelled').length,
         'total_revenue': totalRevenue,
         'paid': orders.where((o) => o['payment_status'] == 'paid').length,
-        'pending_payment': orders.where((o) => o['payment_status'] == 'pending').length,
+        'pending_payment': orders
+            .where((o) => o['payment_status'] == 'pending')
+            .length,
       };
 
       return stats;
@@ -155,4 +160,3 @@ class AdminOrderService {
     }
   }
 }
-

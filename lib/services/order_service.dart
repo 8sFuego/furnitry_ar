@@ -84,7 +84,7 @@ class OrderService {
 
       final orderId = orderResponse['id'] as String;
 
-      // Create order items and deduct stock
+      // Create order items (stock deduction happens after payment submission)
       final orderItems = [];
       for (var cartItem in cartItems) {
         final furniture = cartItem['furniture'] as Map<String, dynamic>;
@@ -113,13 +113,6 @@ class OrderService {
           .single();
 
         orderItems.add(orderItem);
-
-        // Deduct stock quantity
-        final newStock = currentStock - quantity;
-        await _supabase
-          .from('furniture')
-          .update({'stock_quantity': newStock})
-          .eq('id', furnitureId);
       }
 
       // Remove only selected items from cart after order creation
@@ -135,6 +128,20 @@ class OrderService {
 
       return order;
     } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<void> _deductStockForOrder(String orderId) async {
+    // ignore: avoid_print
+    print('[OrderService] _deductStockForOrder -> calling RPC for order $orderId');
+    try {
+      await _supabase.rpc('deduct_furniture_stock', params: {'p_order_id': orderId});
+      // ignore: avoid_print
+      print('[OrderService] _deductStockForOrder -> RPC completed for order $orderId');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[OrderService] _deductStockForOrder -> RPC failed: $e');
       rethrow;
     }
   }
@@ -158,10 +165,35 @@ class OrderService {
     }
 
     try {
+      final orderRecord = await _supabase
+          .from('orders')
+          .select('payment_status, total_amount')
+          .eq('id', orderId)
+          .single();
+
+      final previousPaymentStatus = orderRecord['payment_status'] as String? ?? 'pending';
+      final orderTotalAmount = (orderRecord['total_amount'] as num?)?.toDouble();
+
+      // ignore: avoid_print
+      print('[OrderService] createPayment -> orderId: $orderId | previousStatus: $previousPaymentStatus | amount: $amount');
+
       // Set status to 'submitted' if proof image is provided, otherwise 'pending'
       final paymentStatus = proofImageUrl != null && proofImageUrl.isNotEmpty 
           ? 'submitted' 
           : 'pending';
+
+      final shouldDeductStock = paymentStatus == 'submitted' && previousPaymentStatus == 'pending';
+
+      if (shouldDeductStock) {
+        // ignore: avoid_print
+        print('[OrderService] createPayment -> triggering stock deduction for order $orderId');
+        await _deductStockForOrder(orderId);
+      } else {
+        // ignore: avoid_print
+        print('[OrderService] createPayment -> stock deduction skipped (paymentStatus: $paymentStatus, previousStatus: $previousPaymentStatus)');
+      }
+
+      final effectiveTotalAmount = totalOrderAmount ?? orderTotalAmount ?? (amount * installmentMonths);
       
       final payment = await _supabase
           .from('payments')
@@ -188,8 +220,7 @@ class OrderService {
       if (paymentType == 'installment' && installmentMonths > 1) {
         // Use total order amount if provided, otherwise fall back to dividing payment amount
         // This ensures installments are calculated from the full order total, not just the first payment
-        final totalAmount = totalOrderAmount ?? (amount * installmentMonths);
-        final installmentAmount = totalAmount / installmentMonths;
+        final installmentAmount = effectiveTotalAmount / installmentMonths;
         final today = DateTime.now();
         
         // Set first installment status to match payment status (submitted if proof provided, otherwise pending)
@@ -248,6 +279,17 @@ class OrderService {
     String? transactionId,
   }) async {
     try {
+      final paymentRecord = await _supabase
+          .from('payments')
+          .select('order_id, payment_status')
+          .eq('id', paymentId)
+          .single();
+
+      final orderId = paymentRecord['order_id'] as String;
+
+      // ignore: avoid_print
+      print('[OrderService] updatePaymentStatus -> paymentId: $paymentId | newStatus: $status | orderId: $orderId');
+
       final updates = <String, dynamic>{
         'payment_status': status,
       };
@@ -265,17 +307,29 @@ class OrderService {
           .update(updates)
           .eq('id', paymentId);
 
-      // Update order payment status
-      final payment = await _supabase
-          .from('payments')
-          .select('order_id')
-          .eq('id', paymentId)
+      final orderRecord = await _supabase
+          .from('orders')
+          .select('payment_status')
+          .eq('id', orderId)
           .single();
+
+      final currentOrderPaymentStatus = orderRecord['payment_status'] as String? ?? 'pending';
+      final shouldDeductStock = (status == 'submitted' || status == 'completed') &&
+          currentOrderPaymentStatus == 'pending';
+
+      if (shouldDeductStock) {
+        // ignore: avoid_print
+        print('[OrderService] updatePaymentStatus -> triggering stock deduction for order $orderId');
+        await _deductStockForOrder(orderId);
+      } else {
+        // ignore: avoid_print
+        print('[OrderService] updatePaymentStatus -> stock deduction skipped (order payment status: $currentOrderPaymentStatus)');
+      }
 
       await _supabase
           .from('orders')
           .update({'payment_status': status})
-          .eq('id', payment['order_id']);
+          .eq('id', orderId);
     } catch (e) {
       rethrow;
     }

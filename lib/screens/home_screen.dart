@@ -1,17 +1,20 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/auth_service.dart';
+import '../services/cart_service.dart';
 import 'welcome_screen.dart';
 import 'profile_screen.dart';
 import 'addresses_list_screen.dart';
 import 'browse_screen.dart';
 import 'cart_screen.dart';
-import 'checkout_screen.dart';
 import 'orders_list_screen.dart';
+import 'payments_list_screen.dart';
 import 'chat_list_screen.dart';
 import 'returns_list_screen.dart';
 import 'stock_requests_list_screen.dart';
 import 'custom_designs_list_screen.dart';
+import 'warranties_list_screen.dart';
 import 'ar_settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -23,13 +26,58 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _authService = AuthService();
+  final _cartService = CartService();
+  final _supabase = Supabase.instance.client;
   Map<String, dynamic>? _userProfile;
   bool _isLoadingProfile = true;
+  int _cartItemCount = 0;
+  RealtimeChannel? _cartChannel;
 
   @override
   void initState() {
     super.initState();
     _loadUserProfile();
+    _loadCartItemCount();
+    _setupCartRealtimeListener();
+  }
+
+  @override
+  void dispose() {
+    _cartChannel?.unsubscribe();
+    super.dispose();
+  }
+
+  Future<void> _setupCartRealtimeListener() async {
+    try {
+      final userId = _authService.currentUser?.id;
+      if (userId == null) return;
+
+      // Get cart ID first
+      final cartId = await _cartService.getOrCreateCartId();
+      
+      // Set up realtime subscription for cart_items changes
+      _cartChannel = _supabase
+          .channel('cart_items_changes_$cartId')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'cart_items',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'cart_id',
+              value: cartId,
+            ),
+            callback: (payload) {
+              // Reload cart count when any change occurs
+              _loadCartItemCount();
+            },
+          )
+          .subscribe();
+
+      debugPrint('Cart realtime listener set up');
+    } catch (e) {
+      debugPrint('Error setting up cart realtime listener: $e');
+    }
   }
 
   Future<void> _loadUserProfile() async {
@@ -52,6 +100,20 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       // Don't show error to user - allow them to use the app
       // Profile might be missing due to database issues
+    }
+  }
+
+  Future<void> _loadCartItemCount() async {
+    try {
+      final count = await _cartService.getCartItemCount();
+      if (mounted) {
+        setState(() {
+          _cartItemCount = count;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading cart item count: $e');
+      // Don't show error - just keep count at 0
     }
   }
 
@@ -123,7 +185,59 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('FurniTry AR'),
-          automaticallyImplyLeading: false, // Disable back arrow
+          leading: IconButton(
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(
+                  Icons.shopping_cart_outlined,
+                  size: 26,
+                ),
+                if (_cartItemCount > 0)
+                  Positioned(
+                    right: -8,
+                    top: -8,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade600,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Theme.of(context).scaffoldBackgroundColor,
+                          width: 2,
+                        ),
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 18,
+                        minHeight: 18,
+                      ),
+                      child: Text(
+                        _cartItemCount > 99 ? '99+' : _cartItemCount.toString(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          height: 1.0,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const CartScreen(),
+                ),
+              ).then((_) {
+                // Reload cart count when returning from cart screen
+                _loadCartItemCount();
+              });
+            },
+            tooltip: 'My Cart',
+          ),
           actions: [
             IconButton(
               icon: const Icon(Icons.logout),
@@ -134,27 +248,33 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       body: Container(
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Colors.brown.shade50,
-              Colors.brown.shade100,
-              Colors.white,
-            ],
-          ),
+          color: Colors.grey.shade50,
         ),
         child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Welcome Card
-                Card(
-                  elevation: 4,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+          child: CustomScrollView(
+            slivers: [
+              // Welcome Section
+              SliverToBoxAdapter(
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Colors.brown.shade700,
+                        Colors.brown.shade600,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.brown.withOpacity(0.25),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                        spreadRadius: 0,
+                      ),
+                    ],
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(20.0),
@@ -166,13 +286,17 @@ class _HomeScreenState extends State<HomeScreen> {
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: Colors.brown.shade100,
+                                color: Colors.white.withOpacity(0.25),
                                 shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.4),
+                                  width: 2,
+                                ),
                               ),
-                              child: Icon(
+                              child: const Icon(
                                 Icons.person,
-                                color: Colors.brown.shade700,
-                                size: 32,
+                                color: Colors.white,
+                                size: 28,
                               ),
                             ),
                             const SizedBox(width: 16),
@@ -181,10 +305,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Welcome back!',
+                                    'Welcome back',
                                     style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.grey.shade600,
+                                      fontSize: 13,
+                                      color: Colors.white.withOpacity(0.85),
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: 0.3,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
@@ -193,18 +319,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                           height: 24,
                                           width: 24,
                                           child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            valueColor: AlwaysStoppedAnimation<Color>(
-                                              Colors.brown.shade700,
+                                            strokeWidth: 2.5,
+                                            valueColor: const AlwaysStoppedAnimation<Color>(
+                                              Colors.white,
                                             ),
                                           ),
                                         )
                                       : Text(
                                           userName,
-                                          style: TextStyle(
+                                          style: const TextStyle(
                                             fontSize: 24,
                                             fontWeight: FontWeight.bold,
-                                            color: Colors.brown.shade700,
+                                            color: Colors.white,
+                                            letterSpacing: 0.2,
+                                            height: 1.2,
                                           ),
                                         ),
                                 ],
@@ -214,242 +342,273 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         if (user?.email != null) ...[
                           const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.email,
-                                size: 16,
-                                color: Colors.grey.shade600,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  user!.email!,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: Colors.grey.shade600,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.email_outlined,
+                                  size: 16,
+                                  color: Colors.white.withOpacity(0.9),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    user!.email!,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: Colors.white.withOpacity(0.9),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
                 ),
+              ),
 
-                const SizedBox(height: 24),
+              // Shopping Section
+              SliverToBoxAdapter(
+                child: _buildSection(
+                  context,
+                  title: 'Shopping',
+                  icon: Icons.shopping_bag,
+                  children: [
+                    _buildActionCard(
+                      icon: Icons.search,
+                      title: 'Browse & Search Furniture',
+                      description: 'Explore our furniture catalog',
+                      color: Colors.brown.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const BrowseScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.design_services,
+                      title: 'Submit Custom Design',
+                      description: 'Request custom furniture design',
+                      color: Colors.purple.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const CustomDesignsListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
 
-                // Shopping Section
-                _buildSectionHeader('Shopping', Icons.shopping_bag),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.search,
-                  title: 'Browse & Search Furniture',
-                  description: 'Explore our furniture catalog',
-                  color: Colors.brown.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const BrowseScreen(),
-                      ),
-                    );
-                  },
+              // Orders Section
+              SliverToBoxAdapter(
+                child: _buildSection(
+                  context,
+                  title: 'Orders',
+                  icon: Icons.receipt_long,
+                  children: [
+                    _buildActionCard(
+                      icon: Icons.track_changes,
+                      title: 'Track Orders',
+                      description: 'View order status and tracking',
+                      color: Colors.blue.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const OrdersListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.payment,
+                      title: 'Track Payments & Transactions',
+                      description: 'View payment history and transactions',
+                      color: Colors.green.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const PaymentsListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.assignment_return,
+                      title: 'Request Return/Refund',
+                      description: 'Return items or request refunds',
+                      color: Colors.orange.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const ReturnsListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.verified_user,
+                      title: 'My Warranties',
+                      description: 'View warranties and file claims',
+                      color: Colors.teal.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const WarrantiesListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.view_in_ar,
-                  title: 'View Furniture in AR',
-                  description: 'Experience furniture in augmented reality',
-                  color: Colors.brown.shade600,
-                  onTap: () => _showComingSoon('AR View'),
-                ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.shopping_cart,
-                  title: 'My Cart',
-                  description: 'Manage your shopping cart',
-                  color: Colors.brown.shade500,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const CartScreen(),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.payment,
-                  title: 'Checkout',
-                  description: 'Complete your purchase',
-                  color: Colors.brown.shade400,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const CheckoutScreen(),
-                      ),
-                    );
-                  },
-                ),
+              ),
 
-                const SizedBox(height: 24),
+              // Communication Section
+              SliverToBoxAdapter(
+                child: _buildSection(
+                  context,
+                  title: 'Communication',
+                  icon: Icons.chat_bubble_outline,
+                  children: [
+                    _buildActionCard(
+                      icon: Icons.chat,
+                      title: 'Chat with Shop Owner',
+                      description: 'Get help and support',
+                      color: Colors.teal.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const ChatListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
 
-                // Orders Section
-                _buildSectionHeader('Orders', Icons.receipt_long),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.track_changes,
-                  title: 'Track Orders & Payments',
-                  description: 'View order status and payment history',
-                  color: Colors.blue.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const OrdersListScreen(),
-                      ),
-                    );
-                  },
+              // Product Interaction Section
+              SliverToBoxAdapter(
+                child: _buildSection(
+                  context,
+                  title: 'Product Interaction',
+                  icon: Icons.star_outline,
+                  children: [
+                    _buildActionCard(
+                      icon: Icons.rate_review,
+                      title: 'Rate & Review Products',
+                      description: 'Share your experience with products',
+                      color: Colors.amber.shade700,
+                      onTap: () => _showComingSoon('Reviews & Ratings'),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.notifications_active,
+                      title: 'Stock Notifications',
+                      description: 'Get notified when out-of-stock items are available',
+                      color: Colors.green.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const StockRequestsListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.assignment_return,
-                  title: 'Request Return/Refund',
-                  description: 'Return items or request refunds',
-                  color: Colors.orange.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ReturnsListScreen(),
-                      ),
-                    );
-                  },
-                ),
+              ),
 
-                const SizedBox(height: 24),
+              // Account & Settings Section
+              SliverToBoxAdapter(
+                child: _buildSection(
+                  context,
+                  title: 'Account & Settings',
+                  icon: Icons.settings,
+                  children: [
+                    _buildActionCard(
+                      icon: Icons.person_outline,
+                      title: 'Manage Profile',
+                      description: 'Update your account information',
+                      color: Colors.indigo.shade700,
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const ProfileScreen(),
+                          ),
+                        );
+                        _loadUserProfile();
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.location_on,
+                      title: 'Manage Addresses',
+                      description: 'Add, edit, or delete your addresses',
+                      color: Colors.blue.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const AddressesListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildActionCard(
+                      icon: Icons.tune,
+                      title: 'AR Settings',
+                      description: 'Toggle obstacle detection and AR preferences',
+                      color: Colors.cyan.shade700,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const ARSettingsScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
 
-                // Product Interaction Section
-                _buildSectionHeader('Product Interaction', Icons.star_outline),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.rate_review,
-                  title: 'Rate & Review Products',
-                  description: 'Share your experience with products',
-                  color: Colors.amber.shade700,
-                  onTap: () => _showComingSoon('Reviews & Ratings'),
-                ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.notifications_active,
-                  title: 'Stock Notifications',
-                  description: 'Get notified when out-of-stock items are available',
-                  color: Colors.green.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const StockRequestsListScreen(),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.design_services,
-                  title: 'Submit Custom Design',
-                  description: 'Request custom furniture design',
-                  color: Colors.purple.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const CustomDesignsListScreen(),
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: 24),
-
-                // Communication Section
-                _buildSectionHeader('Communication', Icons.chat_bubble_outline),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.chat,
-                  title: 'Chat with Shop Owner',
-                  description: 'Get help and support',
-                  color: Colors.teal.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ChatListScreen(),
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: 24),
-
-                // Account & Settings Section
-                _buildSectionHeader('Account & Settings', Icons.settings),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.person_outline,
-                  title: 'Manage Profile',
-                  description: 'Update your account information',
-                  color: Colors.indigo.shade700,
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ProfileScreen(),
-                      ),
-                    );
-                    _loadUserProfile();
-                  },
-                ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.location_on,
-                  title: 'Manage Addresses',
-                  description: 'Add, edit, or delete your addresses',
-                  color: Colors.blue.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const AddressesListScreen(),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-                _buildActionCard(
-                  icon: Icons.tune,
-                  title: 'AR Settings',
-                  description: 'Toggle obstacle detection and AR preferences',
-                  color: Colors.cyan.shade700,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ARSettingsScreen(),
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: 24),
-              ],
-            ),
+              // Bottom padding
+              const SliverToBoxAdapter(
+                child: SizedBox(height: 24),
+              ),
+            ],
           ),
         ),
       ),
@@ -457,19 +616,52 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildSectionHeader(String title, IconData icon) {
-    return Row(
+  Widget _buildSection(
+    BuildContext context, {
+    required String title,
+    required IconData icon,
+    required List<Widget> children,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, color: Colors.brown.shade700, size: 24),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: Colors.brown.shade700,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.brown.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  icon,
+                  color: Colors.brown.shade700,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade800,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ],
           ),
         ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            children: children,
+          ),
+        ),
+        const SizedBox(height: 24),
       ],
     );
   }
@@ -481,20 +673,34 @@ class _HomeScreenState extends State<HomeScreen> {
     required Color color,
     required VoidCallback onTap,
   }) {
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+    return Material(
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: Colors.grey.shade200,
+              width: 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+                spreadRadius: 0,
+              ),
+            ],
+          ),
           child: Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(12),
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
                   color: color.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(12),
@@ -502,20 +708,23 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Icon(
                   icon,
                   color: color,
-                  size: 28,
+                  size: 24,
                 ),
               ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       title,
                       style: TextStyle(
                         fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.brown.shade700,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade900,
+                        letterSpacing: -0.2,
+                        height: 1.3,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -524,6 +733,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(
                         fontSize: 13,
                         color: Colors.grey.shade600,
+                        height: 1.4,
                       ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -531,10 +741,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+              const SizedBox(width: 12),
               Icon(
-                Icons.arrow_forward_ios,
-                size: 16,
+                Icons.chevron_right,
                 color: Colors.grey.shade400,
+                size: 20,
               ),
             ],
           ),

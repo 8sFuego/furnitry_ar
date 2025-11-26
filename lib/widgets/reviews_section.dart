@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 import '../services/review_service.dart';
-import '../screens/review_form_screen.dart';
 
 class ReviewsSection extends StatefulWidget {
   final String furnitureId;
   final String furnitureName;
+  final bool canWriteReview;
 
   const ReviewsSection({
     super.key,
     required this.furnitureId,
     required this.furnitureName,
+    this.canWriteReview = true,
   });
 
   @override
@@ -20,7 +21,6 @@ class _ReviewsSectionState extends State<ReviewsSection> {
   final _reviewService = ReviewService();
   List<Map<String, dynamic>> _reviews = [];
   Map<String, dynamic>? _reviewStats;
-  Map<String, dynamic>? _userReview;
   bool _isLoading = true;
   bool _showAllReviews = false;
 
@@ -39,13 +39,11 @@ class _ReviewsSectionState extends State<ReviewsSection> {
       final results = await Future.wait([
         _reviewService.getProductReviews(furnitureId: widget.furnitureId, limit: 5),
         _reviewService.getProductReviewStats(widget.furnitureId),
-        _reviewService.getUserReview(widget.furnitureId),
       ]);
 
       setState(() {
         _reviews = results[0] as List<Map<String, dynamic>>;
         _reviewStats = results[1] as Map<String, dynamic>;
-        _userReview = results[2] as Map<String, dynamic>?;
         _isLoading = false;
       });
     } catch (e) {
@@ -55,22 +53,6 @@ class _ReviewsSectionState extends State<ReviewsSection> {
     }
   }
 
-  Future<void> _navigateToReviewForm() async {
-    final result = await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ReviewFormScreen(
-          furnitureId: widget.furnitureId,
-          furnitureName: widget.furnitureName,
-          existingReview: _userReview,
-        ),
-      ),
-    );
-
-    if (result == true) {
-      _loadReviews();
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -122,15 +104,7 @@ class _ReviewsSectionState extends State<ReviewsSection> {
                 ),
               ],
             ),
-            ElevatedButton.icon(
-              onPressed: _navigateToReviewForm,
-              icon: Icon(_userReview != null ? Icons.edit : Icons.rate_review),
-              label: Text(_userReview != null ? 'Edit Review' : 'Write Review'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.brown.shade700,
-                foregroundColor: Colors.white,
-              ),
-            ),
+            // Write Review button removed for now
           ],
         ),
 

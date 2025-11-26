@@ -705,6 +705,40 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
   bool _isFeatured = false;
   bool _isLoading = false;
 
+  List<Map<String, dynamic>> _dedupeById(List<Map<String, dynamic>> items) {
+    final seen = <String>{};
+    final result = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final id = item['id'] as String?;
+      if (id == null || seen.contains(id)) continue;
+      seen.add(id);
+      result.add(item);
+    }
+    return result;
+  }
+
+  void _ensureSelectionsStillValid() {
+    final hasMaterial = _selectedMaterialId != null &&
+        _materials.any((m) => m['id'] == _selectedMaterialId);
+    if (!hasMaterial) {
+      _selectedMaterialId = null;
+      _selectedFinishId = null;
+      _finishes = [];
+    }
+
+    final hasFinish = _selectedFinishId != null &&
+        _finishes.any((f) => f['id'] == _selectedFinishId);
+    if (!hasFinish) {
+      _selectedFinishId = null;
+    }
+
+    final hasFabric = _selectedFabricId != null &&
+        _fabrics.any((f) => f['id'] == _selectedFabricId);
+    if (!hasFabric) {
+      _selectedFabricId = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -721,8 +755,9 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
       final fabrics = await _fabricsService.getAllFabrics(isActive: true);
       
       setState(() {
-        _materials = materials;
-        _fabrics = fabrics;
+        _materials = _dedupeById(materials);
+        _fabrics = _dedupeById(fabrics);
+        _ensureSelectionsStillValid();
         _isLoadingOptions = false;
       });
     } catch (e) {
@@ -743,8 +778,9 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
     try {
       final finishes = await _finishesService.getAllFinishes(materialId: materialId, isActive: true);
       setState(() {
-        _finishes = finishes;
+        _finishes = _dedupeById(finishes);
         _selectedFinishId = null; // Reset finish when material changes
+        _ensureSelectionsStillValid();
       });
     } catch (e) {
       debugPrint('Error loading finishes: $e');
@@ -772,7 +808,10 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
         isActive: true,
       );
       setState(() {
-        _addOns = addOns;
+        _addOns = _dedupeById(addOns);
+        _selectedAddOnIds = _selectedAddOnIds
+            .where((id) => _addOns.any((addOn) => addOn['id'] == id))
+            .toList();
       });
     } catch (e) {
       debugPrint('Error loading add-ons: $e');

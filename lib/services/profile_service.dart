@@ -99,12 +99,46 @@ class ProfileService {
         throw Exception('User not authenticated');
       }
 
+      // Update role_data JSONB (for backward compatibility and other role data)
       await _supabase
           .from('users')
           .update({
             'role_data': roleData,
             'updated_at': DateTime.now().toIso8601String(),
           })
+          .eq('id', currentUser!.id);
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Update production team organizational role fields
+  Future<void> updateProductionRole({
+    String? productionRole,
+    String? supervisorId,
+    String? specialization,
+    String? department,
+  }) async {
+    try {
+      if (currentUser == null) {
+        throw Exception('User not authenticated');
+      }
+
+      final updates = <String, dynamic>{};
+      if (productionRole != null) updates['production_role'] = productionRole;
+      if (supervisorId != null) updates['supervisor_id'] = supervisorId;
+      if (specialization != null) updates['specialization'] = specialization;
+      if (department != null) updates['department'] = department;
+
+      if (updates.isEmpty) {
+        throw Exception('No fields to update');
+      }
+
+      updates['updated_at'] = DateTime.now().toIso8601String();
+
+      await _supabase
+          .from('users')
+          .update(updates)
           .eq('id', currentUser!.id);
     } catch (e) {
       rethrow;

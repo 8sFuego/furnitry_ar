@@ -224,204 +224,389 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(isEditing ? 'Edit Address' : 'Add Address'),
+        backgroundColor: Colors.brown.shade700,
+        foregroundColor: Colors.white,
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextFormField(
-              controller: _labelController,
-              decoration: const InputDecoration(
-                labelText: 'Label (e.g., Home, Work)',
-                hintText: 'Home',
-                prefixIcon: Icon(Icons.label_outline),
+      body: Container(
+        decoration: BoxDecoration(
+          color: Colors.grey.shade50,
+        ),
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              // Contact Information Section
+              _buildSectionHeader(
+                icon: Icons.person_outline,
+                title: 'Contact Information',
               ),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _fullNameController,
-              decoration: const InputDecoration(
-                labelText: 'Full Name *',
-                prefixIcon: Icon(Icons.person_outline),
+              const SizedBox(height: 16),
+              _buildTextField(
+                controller: _labelController,
+                label: 'Label (e.g., Home, Work)',
+                hint: 'Home',
+                icon: Icons.label_outline,
+                isRequired: false,
               ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return 'Please enter full name';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _phoneController,
-              decoration: const InputDecoration(
-                labelText: 'Phone Number',
-                prefixIcon: Icon(Icons.phone_outlined),
-                hintText: '+63XXXXXXXXXX',
+              const SizedBox(height: 16),
+              _buildTextField(
+                controller: _fullNameController,
+                label: 'Full Name',
+                icon: Icons.person_outline,
+                isRequired: true,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Please enter full name';
+                  }
+                  return null;
+                },
               ),
-              keyboardType: TextInputType.phone,
-            ),
-            const SizedBox(height: 24),
-            // State (Fixed to Cebu)
-            TextFormField(
-              initialValue: CebuLocations.state,
-              enabled: false,
-              decoration: const InputDecoration(
-                labelText: 'State/Province *',
-                prefixIcon: Icon(Icons.map_outlined),
-                filled: true,
-                fillColor: Colors.grey,
+              const SizedBox(height: 16),
+              _buildTextField(
+                controller: _phoneController,
+                label: 'Phone Number',
+                hint: '+63XXXXXXXXXX',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                isRequired: false,
               ),
-            ),
-            const SizedBox(height: 16),
-            // City Dropdown
-            DropdownButtonFormField<String>(
-              initialValue: _selectedCity,
-              decoration: const InputDecoration(
-                labelText: 'City/Municipality *',
-                prefixIcon: Icon(Icons.location_city_outlined),
-                border: OutlineInputBorder(),
+              const SizedBox(height: 32),
+              // Location Information Section
+              _buildSectionHeader(
+                icon: Icons.location_on_outlined,
+                title: 'Location Information',
               ),
-              items: CebuLocations.cities.map((city) {
-                return DropdownMenuItem<String>(
-                  value: city,
-                  child: Text(city),
-                );
-              }).toList(),
-              onChanged: _onCityChanged,
-              validator: (value) {
-                if (value == null || value.isEmpty) {
-                  return 'Please select a city';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            // Barangay Dropdown
-            DropdownButtonFormField<String>(
-              initialValue: _selectedBarangay,
-              decoration: InputDecoration(
-                labelText: 'Barangay *',
-                prefixIcon: const Icon(Icons.location_on_outlined),
-                border: const OutlineInputBorder(),
-                hintText: _selectedCity == null
+              const SizedBox(height: 16),
+              // State (Fixed to Cebu)
+              _buildTextField(
+                initialValue: CebuLocations.state,
+                enabled: false,
+                label: 'State/Province',
+                icon: Icons.map_outlined,
+                isRequired: true,
+              ),
+              const SizedBox(height: 16),
+              // City Dropdown
+              _buildDropdownField<String>(
+                value: _selectedCity,
+                label: 'City/Municipality',
+                icon: Icons.location_city_outlined,
+                items: CebuLocations.cities.map((city) {
+                  return DropdownMenuItem<String>(
+                    value: city,
+                    child: Text(city),
+                  );
+                }).toList(),
+                onChanged: _onCityChanged,
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Please select a city';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+              // Barangay Dropdown
+              _buildDropdownField<String>(
+                value: _selectedBarangay,
+                label: 'Barangay',
+                icon: Icons.location_on_outlined,
+                hint: _selectedCity == null
                     ? 'Select city first'
                     : 'Select barangay',
+                items: _selectedCity == null
+                    ? null
+                    : CebuLocations.getBarangays(_selectedCity!)
+                        .map((barangay) {
+                          return DropdownMenuItem<String>(
+                            value: barangay,
+                            child: Text(barangay),
+                          );
+                        }).toList(),
+                onChanged: _selectedCity == null ? null : _onBarangayChanged,
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Please select a barangay';
+                  }
+                  return null;
+                },
               ),
-              items: _selectedCity == null
-                  ? null
-                  : CebuLocations.getBarangays(_selectedCity!)
-                      .map((barangay) {
-                        return DropdownMenuItem<String>(
-                          value: barangay,
-                          child: Text(barangay),
-                        );
-                      }).toList(),
-              onChanged: _selectedCity == null ? null : _onBarangayChanged,
-              validator: (value) {
-                if (value == null || value.isEmpty) {
-                  return 'Please select a barangay';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            // Purok (Manual Input)
-            TextFormField(
-              controller: _purokController,
-              decoration: const InputDecoration(
-                labelText: 'Purok (Optional)',
-                prefixIcon: Icon(Icons.home_outlined),
-                hintText: 'Enter purok number or name',
+              const SizedBox(height: 16),
+              // Purok (Manual Input)
+              _buildTextField(
+                controller: _purokController,
+                label: 'Purok (Optional)',
+                hint: 'Enter purok number or name',
+                icon: Icons.home_outlined,
+                onChanged: _onPurokChanged,
+                isRequired: false,
               ),
-              onChanged: _onPurokChanged,
-            ),
-            const SizedBox(height: 16),
-            // Address Line 1 (Auto-filled, but editable)
-            TextFormField(
-              controller: _addressLine1Controller,
-              decoration: const InputDecoration(
-                labelText: 'Address Line 1 *',
-                prefixIcon: Icon(Icons.home_outlined),
+              const SizedBox(height: 32),
+              // Address Details Section
+              _buildSectionHeader(
+                icon: Icons.home_outlined,
+                title: 'Address Details',
+              ),
+              const SizedBox(height: 16),
+              // Address Line 1 (Auto-filled, but editable)
+              _buildTextField(
+                controller: _addressLine1Controller,
+                label: 'Address Line 1',
+                icon: Icons.home_outlined,
                 helperText: 'Auto-filled from selections above',
+                isRequired: true,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Please enter address';
+                  }
+                  return null;
+                },
               ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return 'Please enter address';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            // Address Line 2 (Optional)
-            TextFormField(
-              controller: _addressLine2Controller,
-              decoration: const InputDecoration(
-                labelText: 'Address Line 2 (Optional)',
-                prefixIcon: Icon(Icons.home_work_outlined),
-                hintText: 'Additional address details',
+              const SizedBox(height: 16),
+              // Address Line 2 (Optional)
+              _buildTextField(
+                controller: _addressLine2Controller,
+                label: 'Address Line 2 (Optional)',
+                hint: 'Additional address details',
+                icon: Icons.home_work_outlined,
+                isRequired: false,
               ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _postalCodeController,
-                    decoration: const InputDecoration(
-                      labelText: 'Postal Code *',
-                      prefixIcon: Icon(Icons.markunread_mailbox_outlined),
-                    ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Required';
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: TextFormField(
-                    initialValue: CebuLocations.country,
-                    enabled: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Country *',
-                      prefixIcon: Icon(Icons.public_outlined),
-                      filled: true,
-                      fillColor: Colors.grey,
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildTextField(
+                      controller: _postalCodeController,
+                      label: 'Postal Code',
+                      icon: Icons.markunread_mailbox_outlined,
+                      isRequired: true,
+                      validator: (value) {
+                        if (value == null || value.trim().isEmpty) {
+                          return 'Required';
+                        }
+                        return null;
+                      },
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            SwitchListTile(
-              title: const Text('Set as default address'),
-              subtitle: const Text('Use this address for future orders'),
-              value: _setAsDefault,
-              onChanged: (value) {
-                setState(() => _setAsDefault = value);
-              },
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _isLoading ? null : _saveAddress,
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _buildTextField(
+                      initialValue: CebuLocations.country,
+                      enabled: false,
+                      label: 'Country',
+                      icon: Icons.public_outlined,
+                      isRequired: true,
+                    ),
+                  ),
+                ],
               ),
-              child: _isLoading
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(isEditing ? 'Update Address' : 'Add Address'),
-            ),
-          ],
+              const SizedBox(height: 32),
+              // Default Address Option
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.grey.shade200),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.05),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Set as default address',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade900,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Use this address for future orders',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                  value: _setAsDefault,
+                  activeColor: Colors.brown.shade700,
+                  onChanged: (value) {
+                    setState(() => _setAsDefault = value);
+                  },
+                ),
+              ),
+              const SizedBox(height: 32),
+              // Save Button
+              ElevatedButton(
+                onPressed: _isLoading ? null : _saveAddress,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.brown.shade700,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  elevation: 2,
+                ),
+                child: _isLoading
+                    ? const SizedBox(
+                        height: 24,
+                        width: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : Text(
+                        isEditing ? 'Update Address' : 'Add Address',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildSectionHeader({required IconData icon, required String title}) {
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Colors.brown.shade100,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            icon,
+            color: Colors.brown.shade700,
+            size: 20,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.grey.shade900,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextField({
+    TextEditingController? controller,
+    String? initialValue,
+    String? label,
+    String? hint,
+    IconData? icon,
+    bool enabled = true,
+    bool isRequired = false,
+    TextInputType? keyboardType,
+    String? Function(String?)? validator,
+    void Function(String)? onChanged,
+    String? helperText,
+  }) {
+    return TextFormField(
+      controller: controller,
+      initialValue: initialValue,
+      enabled: enabled,
+      keyboardType: keyboardType,
+      validator: validator,
+      onChanged: onChanged,
+      decoration: InputDecoration(
+        labelText: label != null && isRequired ? '$label *' : label,
+        hintText: hint,
+        helperText: helperText,
+        prefixIcon: icon != null ? Icon(icon) : null,
+        filled: !enabled,
+        fillColor: enabled ? Colors.white : Colors.grey.shade200,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.brown.shade700, width: 2),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade400),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.red),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.red, width: 2),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      ),
+    );
+  }
+
+  Widget _buildDropdownField<T>({
+    required T? value,
+    required String label,
+    IconData? icon,
+    String? hint,
+    List<DropdownMenuItem<T>>? items,
+    void Function(T?)? onChanged,
+    String? Function(T?)? validator,
+    bool isRequired = false,
+  }) {
+    return DropdownButtonFormField<T>(
+      value: value,
+      decoration: InputDecoration(
+        labelText: isRequired ? '$label *' : label,
+        hintText: hint,
+        prefixIcon: icon != null ? Icon(icon) : null,
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.brown.shade700, width: 2),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.red),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.red, width: 2),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      ),
+      items: items,
+      onChanged: onChanged,
+      validator: validator,
+      borderRadius: BorderRadius.circular(12),
     );
   }
 }

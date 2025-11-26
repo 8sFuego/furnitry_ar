@@ -346,6 +346,13 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   route: '/admin/payment-qr-codes',
                 ),
                 _buildNavItem(
+                  icon: Icons.verified_user_outlined,
+                  selectedIcon: Icons.verified_user,
+                  title: 'Warranties',
+                  index: 12,
+                  route: '/admin/warranties',
+                ),
+                _buildNavItem(
                   icon: Icons.local_shipping_outlined,
                   selectedIcon: Icons.local_shipping,
                   title: 'Shipping',

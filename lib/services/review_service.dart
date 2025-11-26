@@ -212,5 +212,47 @@ class ReviewService {
       rethrow;
     }
   }
+
+  // Check if customer can write a review (has received order with this furniture)
+  Future<bool> canWriteReview(String furnitureId) async {
+    if (currentUserId == null) {
+      return false;
+    }
+
+    try {
+      // Check if customer has any delivered orders containing this furniture
+      // First get order items for this furniture
+      final orderItems = await _supabase
+          .from('order_items')
+          .select('order_id')
+          .eq('furniture_id', furnitureId)
+          .limit(100);
+
+      if ((orderItems as List).isEmpty) {
+        return false;
+      }
+
+      final orderIds = (orderItems as List<dynamic>)
+          .map((item) => item['order_id'] as String)
+          .toList();
+
+      // Check if any of these orders belong to the customer and are delivered
+      var query = _supabase
+          .from('orders')
+          .select('id')
+          .eq('customer_id', currentUserId!)
+          .eq('status', 'delivered')
+          .not('delivered_at', 'is', null);
+      
+      // Filter by order IDs using 'in' filter
+      query = query.inFilter('id', orderIds);
+      
+      final orders = await query.limit(1);
+
+      return (orders as List).isNotEmpty;
+    } catch (e) {
+      return false;
+    }
+  }
 }
 

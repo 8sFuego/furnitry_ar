@@ -73,10 +73,38 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     final paymentStatus = _order!['payment_status'] as String? ?? 'pending';
     final totalAmount = (_order!['total_amount'] as num?)?.toDouble() ?? 0.0;
     final orderItems = _order!['order_items'] as List? ?? [];
-    final payments = _order!['payments'] as List? ?? [];
-    final payment = payments.isNotEmpty ? payments[0] as Map<String, dynamic> : null;
-    final isInstallment = payment != null && (payment['payment_type'] as String?) == 'installment';
-    final installments = payment != null ? (payment['payment_installments'] as List? ?? []) : [];
+
+    final paymentsRaw = (_order!['payments'] as List? ?? []);
+    final payments = paymentsRaw
+        .map<Map<String, dynamic>>((p) => Map<String, dynamic>.from(p as Map))
+        .toList();
+    payments.sort((a, b) {
+      final aDate = DateTime.tryParse(a['created_at'] as String? ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate = DateTime.tryParse(b['created_at'] as String? ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+
+    final payment = payments.isNotEmpty ? payments.first : null;
+
+    Map<String, dynamic>? installmentPayment;
+    for (final p in payments) {
+      if ((p['payment_type'] as String?) == 'installment') {
+        installmentPayment = p;
+        break;
+      }
+    }
+    final List installments = installmentPayment?['payment_installments'] as List? ?? [];
+    final isInstallment = installmentPayment != null;
+
+    double totalPaid = 0;
+    for (final pay in payments) {
+      final status = (pay['payment_status'] as String?)?.toLowerCase() ?? '';
+      if (status == 'submitted' || status == 'paid' || status == 'completed') {
+        totalPaid += (pay['amount'] as num?)?.toDouble() ?? 0.0;
+      }
+    }
+    double remainingBalance = totalAmount - totalPaid;
+    if (remainingBalance < 0) remainingBalance = 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -219,11 +247,18 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       const Divider(),
                       _buildSummaryRow('Total', totalAmount, isTotal: true),
                       // Payment plan info if installment
-                      if (isInstallment) ...[
+                      if (installmentPayment != null) ...[
                         const Divider(),
-                        _buildSummaryRowText('Payment Plan', '${payment['installment_months'] ?? payment['total_installments'] ?? 1} months'),
-                        _buildSummaryRow('First Payment (Now)', (payment['amount'] as num?)?.toDouble() ?? 0.0, isTotal: false),
-                        _buildSummaryRow('Remaining Balance', totalAmount - ((payment['amount'] as num?)?.toDouble() ?? 0.0), isTotal: false),
+                        _buildSummaryRowText(
+                          'Payment Plan',
+                          '${installmentPayment['installment_months'] ?? installmentPayment['total_installments'] ?? 1} months',
+                        ),
+                        _buildSummaryRow(
+                          'First Payment (Now)',
+                          (installmentPayment['amount'] as num?)?.toDouble() ?? 0.0,
+                          isTotal: false,
+                        ),
+                        _buildSummaryRow('Remaining Balance', remainingBalance, isTotal: false),
                       ],
                     ],
                   ),
