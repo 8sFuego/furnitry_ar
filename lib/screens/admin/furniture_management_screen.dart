@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:model_viewer_plus/model_viewer_plus.dart';
 import '../../services/admin_furniture_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/admin_materials_service.dart';
@@ -742,7 +743,11 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
   @override
   void initState() {
     super.initState();
-    _loadOptions();
+    _initializeDialog();
+  }
+
+  Future<void> _initializeDialog() async {
+    await _loadOptions();
     if (widget.furniture != null) {
       _loadFurnitureData();
     }
@@ -766,7 +771,7 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
     }
   }
 
-  Future<void> _loadFinishesForMaterial(String? materialId) async {
+  Future<void> _loadFinishesForMaterial(String? materialId, {bool resetSelection = true}) async {
     if (materialId == null) {
       setState(() {
         _finishes = [];
@@ -779,15 +784,16 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
       final finishes = await _finishesService.getAllFinishes(materialId: materialId, isActive: true);
       setState(() {
         _finishes = _dedupeById(finishes);
-        _selectedFinishId = null; // Reset finish when material changes
-        _ensureSelectionsStillValid();
+        if (resetSelection || !_finishes.any((finish) => finish['id'] == _selectedFinishId)) {
+          _selectedFinishId = null;
+        }
       });
     } catch (e) {
       debugPrint('Error loading finishes: $e');
     }
   }
 
-  Future<void> _loadAddOnsForCategory(String? categoryId) async {
+  Future<void> _loadAddOnsForCategory(String? categoryId, {bool resetSelection = true}) async {
     if (categoryId == null) {
       setState(() {
         _addOns = [];
@@ -809,9 +815,13 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
       );
       setState(() {
         _addOns = _dedupeById(addOns);
-        _selectedAddOnIds = _selectedAddOnIds
-            .where((id) => _addOns.any((addOn) => addOn['id'] == id))
-            .toList();
+        if (resetSelection) {
+          _selectedAddOnIds = [];
+        } else {
+          _selectedAddOnIds = _selectedAddOnIds
+              .where((id) => _addOns.any((addOn) => addOn['id'] == id))
+              .toList();
+        }
       });
     } catch (e) {
       debugPrint('Error loading add-ons: $e');
@@ -822,20 +832,16 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
     final furniture = widget.furniture!;
     _nameController.text = furniture['name'] as String? ?? '';
     _descriptionController.text = furniture['description'] as String? ?? '';
-    
+
     // Store the saved total price (base + add-ons)
     final savedTotalPrice = (furniture['price'] as num?)?.toDouble() ?? 0.0;
-    
+
     _stockController.text = (furniture['stock_quantity'] as int?)?.toString() ?? '0';
     _skuController.text = furniture['sku'] as String? ?? '';
     _colorController.text = furniture['color'] as String? ?? '';
     _weightController.text = (furniture['weight'] as num?)?.toString() ?? '';
-    
+
     final category = furniture['categories'] as Map<String, dynamic>?;
-    _selectedCategoryId = category?['id'] as String?;
-    
-    _isActive = furniture['is_active'] as bool? ?? true;
-    _isFeatured = furniture['is_featured'] as bool? ?? false;
 
     // Load dimensions (width, height, depth)
     // Note: For backward compatibility, "length" is treated as "width"
@@ -850,21 +856,31 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
 
     // Load product details
     final productDetails = furniture['product_details'] as Map<String, dynamic>? ?? {};
-    _selectedMaterialId = productDetails['material_id'] as String?;
-    _selectedFinishId = productDetails['finish_id'] as String?;
-    _selectedFabricId = productDetails['fabric_id'] as String?;
     final addOnIds = productDetails['add_on_ids'] as List<dynamic>?;
-    _selectedAddOnIds = addOnIds?.map((id) => id.toString()).toList().cast<String>() ?? [];
-    
+    final imageUrls = furniture['image_urls'] as List<dynamic>? ?? [];
+
+    if (!mounted) return;
+    setState(() {
+      _selectedCategoryId = category?['id']?.toString();
+      _isActive = furniture['is_active'] as bool? ?? true;
+      _isFeatured = furniture['is_featured'] as bool? ?? false;
+      _selectedMaterialId = productDetails['material_id']?.toString();
+      _selectedFinishId = productDetails['finish_id']?.toString();
+      _selectedFabricId = productDetails['fabric_id']?.toString();
+      _selectedAddOnIds = addOnIds?.map((id) => id.toString()).toList().cast<String>() ?? [];
+      _imageUrls = imageUrls.map((url) => url.toString()).toList().cast<String>();
+      _uploaded3DModelUrl = furniture['ar_model_url'] as String?;
+    });
+
     // Load finishes if material is selected
     if (_selectedMaterialId != null) {
-      _loadFinishesForMaterial(_selectedMaterialId);
+      _loadFinishesForMaterial(_selectedMaterialId, resetSelection: false);
     }
-    
+
     // Load add-ons for the category, then calculate base price
     if (_selectedCategoryId != null) {
-      _loadAddOnsForCategory(_selectedCategoryId).then((_) {
-        // After add-ons are loaded, calculate base price
+      _loadAddOnsForCategory(_selectedCategoryId, resetSelection: false).then((_) {
+        double calculatedPrice = savedTotalPrice;
         if (_selectedAddOnIds.isNotEmpty && _addOns.isNotEmpty) {
           double addOnsTotal = 0.0;
           for (final addOnId in _selectedAddOnIds) {
@@ -878,17 +894,16 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
             }
           }
           // Base price = total price - add-ons total
-          final basePrice = savedTotalPrice - addOnsTotal;
-          _priceController.text = basePrice > 0 ? basePrice.toStringAsFixed(2) : savedTotalPrice.toStringAsFixed(2);
-        } else {
-          // No add-ons, so saved price is the base price
-          _priceController.text = savedTotalPrice.toStringAsFixed(2);
+          calculatedPrice = savedTotalPrice - addOnsTotal;
         }
+        _priceController.text =
+            calculatedPrice > 0 ? calculatedPrice.toStringAsFixed(2) : savedTotalPrice.toStringAsFixed(2);
         if (mounted) setState(() {});
       });
     } else {
       // No category, so saved price is the base price
       _priceController.text = savedTotalPrice.toStringAsFixed(2);
+      if (mounted) setState(() {});
     }
 
     // Load AR scale
@@ -906,13 +921,127 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
       _arOffsetYController.text = (arOffset['y'] as num?)?.toString() ?? '0.0';
       _arOffsetZController.text = (arOffset['z'] as num?)?.toString() ?? '0.0';
     }
+  }
 
-    // Load image URLs
-    final imageUrls = furniture['image_urls'] as List<dynamic>? ?? [];
-    _imageUrls = imageUrls.map((url) => url.toString()).toList().cast<String>();
-    
-    // Load 3D model URL
-    _uploaded3DModelUrl = furniture['ar_model_url'] as String?;
+  Map<String, dynamic>? _findItemById(List<Map<String, dynamic>> source, String? id) {
+    if (id == null) return null;
+    try {
+      return source.firstWhere((item) => item['id'] == id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _buildPreviewImage(String? imageUrl, IconData fallbackIcon) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 64,
+        height: 64,
+        color: Colors.grey.shade200,
+        child: imageUrl != null && imageUrl.isNotEmpty
+            ? Image.network(
+                imageUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => Icon(fallbackIcon, color: Colors.grey.shade600),
+              )
+            : Icon(fallbackIcon, color: Colors.grey.shade600),
+      ),
+    );
+  }
+
+  Widget _buildResourcePreview({
+    required String title,
+    required Map<String, dynamic>? data,
+    required IconData icon,
+    List<String> meta = const [],
+  }) {
+    if (data == null) return const SizedBox.shrink();
+    final description = data['description']?.toString();
+    final imageUrl = data['image_url']?.toString();
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+        color: Colors.white,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildPreviewImage(imageUrl, icon),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+                Text(
+                  data['name']?.toString() ?? 'Unknown',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                for (final metaEntry in meta)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      metaEntry,
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ),
+                if (description != null && description.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      description,
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _build3DModelPreview(String modelUrl) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          '3D Model Preview',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        AspectRatio(
+          aspectRatio: 1,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.grey.shade200),
+                color: Colors.white,
+              ),
+              child: ModelViewer(
+                src: modelUrl,
+                autoRotate: true,
+                cameraControls: true,
+                backgroundColor: Colors.white,
+                ar: false,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -1498,6 +1627,28 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
                           },
                         ),
                         const SizedBox(height: 16),
+                        Builder(
+                          builder: (_) {
+                            final selectedMaterial = _findItemById(_materials, _selectedMaterialId);
+                            if (selectedMaterial == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return Column(
+                              children: [
+                                _buildResourcePreview(
+                                  title: 'Selected Material',
+                                  data: selectedMaterial,
+                                  icon: Icons.construction,
+                                  meta: [
+                                    if ((selectedMaterial['type'] as String?)?.isNotEmpty ?? false)
+                                      'Type: ${selectedMaterial['type']}',
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+                            );
+                          },
+                        ),
                       ],
 
                       // Finish Selection (only if material is selected)
@@ -1530,6 +1681,31 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
                           },
                         ),
                         const SizedBox(height: 16),
+                        Builder(
+                          builder: (_) {
+                            final selectedFinish = _findItemById(_finishes, _selectedFinishId);
+                            if (selectedFinish == null) {
+                              return const SizedBox.shrink();
+                            }
+                            final parentMaterial = selectedFinish['materials'] as Map<String, dynamic>?;
+                            return Column(
+                              children: [
+                                _buildResourcePreview(
+                                  title: 'Selected Finish',
+                                  data: selectedFinish,
+                                  icon: Icons.format_paint,
+                                  meta: [
+                                    if ((selectedFinish['finish_type'] as String?)?.isNotEmpty ?? false)
+                                      'Type: ${selectedFinish['finish_type']}',
+                                    if ((parentMaterial?['name'] as String?)?.isNotEmpty ?? false)
+                                      'Material: ${parentMaterial!['name']}',
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+                            );
+                          },
+                        ),
                       ],
 
                       // Fabric Selection (only for upholstered furniture)
@@ -1560,6 +1736,30 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
                           },
                       ),
                       const SizedBox(height: 16),
+                        Builder(
+                          builder: (_) {
+                            final selectedFabric = _findItemById(_fabrics, _selectedFabricId);
+                            if (selectedFabric == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return Column(
+                              children: [
+                                _buildResourcePreview(
+                                  title: 'Selected Fabric',
+                                  data: selectedFabric,
+                                  icon: Icons.checkroom,
+                                  meta: [
+                                    if ((selectedFabric['color'] as String?)?.isNotEmpty ?? false)
+                                      'Color: ${selectedFabric['color']}',
+                                    if ((selectedFabric['type'] as String?)?.isNotEmpty ?? false)
+                                      'Type: ${selectedFabric['type']}',
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+                            );
+                          },
+                        ),
                       ],
 
                       // Add-ons Selection (only if category is selected)
@@ -1797,6 +1997,8 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
                           ),
                         ),
                         const SizedBox(height: 8),
+                        _build3DModelPreview(_uploaded3DModelUrl!),
+                        const SizedBox(height: 12),
                       ],
                       // Display selected 3D model (not yet uploaded)
                       if (_selected3DModelFile != null || _selected3DModelBytes != null) ...[

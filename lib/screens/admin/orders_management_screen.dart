@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/admin_order_service.dart';
+import '../../services/admin_shipping_service.dart';
 
 class OrdersManagementScreen extends StatefulWidget {
   const OrdersManagementScreen({super.key});
@@ -10,6 +11,7 @@ class OrdersManagementScreen extends StatefulWidget {
 
 class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
   final _adminOrderService = AdminOrderService();
+  final _shippingService = AdminShippingService();
   List<Map<String, dynamic>> _orders = [];
   Map<String, dynamic>? _stats;
   bool _isLoading = true;
@@ -86,11 +88,18 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
                     hint: const Text('All Status'),
                     items: const [
                       DropdownMenuItem(value: null, child: Text('All Status')),
+                      DropdownMenuItem(value: 'pending_admin_approval', child: Text('Pending Admin Approval')),
                       DropdownMenuItem(value: 'pending', child: Text('Pending')),
                       DropdownMenuItem(value: 'confirmed', child: Text('Confirmed')),
                       DropdownMenuItem(value: 'processing', child: Text('Processing')),
+                      DropdownMenuItem(value: 'waiting_for_production', child: Text('Waiting for Production')),
+                      DropdownMenuItem(value: 'waiting_for_qc', child: Text('Waiting for QC')),
+                      DropdownMenuItem(value: 'ready_for_delivery', child: Text('Ready for Delivery')),
+                      DropdownMenuItem(value: 'out_for_delivery', child: Text('Out for Delivery')),
+                      DropdownMenuItem(value: 'completed', child: Text('Completed')),
                       DropdownMenuItem(value: 'shipped', child: Text('Shipped')),
                       DropdownMenuItem(value: 'delivered', child: Text('Delivered')),
+                      DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
                     ],
                     onChanged: (value) {
                       setState(() => _selectedStatus = value);
@@ -206,16 +215,30 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
 
   String _getStatusLabel(String? status) {
     switch (status) {
+      case 'pending_admin_approval':
+        return 'Pending Admin Approval';
       case 'pending':
         return 'Pending';
       case 'confirmed':
         return 'Confirmed';
       case 'processing':
         return 'Processing';
+      case 'waiting_for_production':
+        return 'Waiting for Production';
+      case 'waiting_for_qc':
+        return 'Waiting for QC';
+      case 'ready_for_delivery':
+        return 'Ready for Delivery';
+      case 'out_for_delivery':
+        return 'Out for Delivery';
+      case 'completed':
+        return 'Completed';
       case 'shipped':
         return 'Shipped';
       case 'delivered':
         return 'Delivered';
+      case 'rejected':
+        return 'Rejected';
       default:
         return 'Unknown';
     }
@@ -314,20 +337,140 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
     if (status == null || status.isEmpty) return Colors.orange;
     
     switch (status.toLowerCase()) {
+      case 'pending_admin_approval':
+        return Colors.deepOrange;
       case 'pending':
         return Colors.orange;
       case 'confirmed':
         return Colors.blue;
       case 'processing':
         return Colors.blue;
+      case 'waiting_for_production':
+        return Colors.purple;
+      case 'waiting_for_qc':
+        return Colors.teal;
+      case 'ready_for_delivery':
+        return Colors.green;
+      case 'out_for_delivery':
+        return Colors.orange;
+      case 'completed':
+        return Colors.teal;
       case 'shipped':
         return Colors.purple;
       case 'delivered':
         return Colors.green;
       case 'cancelled':
         return Colors.red;
+      case 'rejected':
+        return Colors.redAccent;
       default:
         return Colors.grey;
+    }
+  }
+
+  Future<void> _approveOrder(String orderId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => AlertDialog(
+        title: const Text('Approve Order'),
+        content: const Text(
+          'Approve this order? This will move it to the next workflow step based on production requirements.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Approve'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await _adminOrderService.approveOrder(orderId);
+      await _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Order approved successfully')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error approving order: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _rejectOrder(String orderId) async {
+    final reasonController = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => AlertDialog(
+        title: const Text('Reject Order'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Are you sure you want to reject this order?'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reasonController,
+              decoration: const InputDecoration(
+                labelText: 'Reason (optional)',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await _adminOrderService.rejectOrder(
+        orderId,
+        reason: reasonController.text.trim().isEmpty ? null : reasonController.text.trim(),
+      );
+      await _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Order rejected')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error rejecting order: $e')),
+        );
+      }
     }
   }
 
@@ -348,6 +491,21 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
                 Navigator.pop(context);
               }
             },
+            onApprove: () async {
+              await _approveOrder(order['id']);
+              if (context.mounted) {
+                Navigator.pop(context);
+              }
+            },
+            onReject: () async {
+              await _rejectOrder(order['id']);
+              if (context.mounted) {
+                Navigator.pop(context);
+              }
+            },
+            onAssignDriver: () async {
+              await _showAssignDriverDialog(fullOrder);
+            },
           ),
         );
       }
@@ -359,33 +517,117 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
       }
     }
   }
+
+  Future<void> _showAssignDriverDialog(Map<String, dynamic> order) async {
+    try {
+      final orderId = order['id'] as String;
+      final shipping = await _shippingService.getShippingByOrderId(orderId);
+      if (shipping == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No shipping record found for this order yet.')),
+          );
+        }
+        return;
+      }
+
+      final drivers = await _shippingService.getAvailableDrivers();
+      if (drivers.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No delivery drivers are currently available.')),
+          );
+        }
+        return;
+      }
+
+      final assignment =
+          await _shippingService.getDeliveryAssignmentByOrderId(orderId);
+
+      final result = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => AssignDriverSheet(
+          order: order,
+          shipping: shipping,
+          drivers: drivers,
+          existingAssignment: assignment,
+          onSubmit: (driverId, date, slot, notes) async {
+            await _shippingService.assignDriver(
+              shippingId: shipping['id'] as String,
+              orderId: orderId,
+              driverId: driverId,
+              deliveryDate: date,
+              deliveryTimeSlot: slot,
+              deliveryNotes: notes,
+            );
+          },
+        ),
+      );
+
+      if (result == true) {
+        await _loadData();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Driver assigned successfully')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to assign driver: $e')),
+        );
+      }
+    }
+}
 }
 
 // Order Detail Sheet
 class OrderDetailSheet extends StatelessWidget {
   final Map<String, dynamic> order;
   final Future<void> Function(String) onStatusUpdate;
+  final Future<void> Function()? onApprove;
+  final Future<void> Function()? onReject;
+  final Future<void> Function()? onAssignDriver;
 
   const OrderDetailSheet({
     super.key,
     required this.order,
     required this.onStatusUpdate,
+    this.onApprove,
+    this.onReject,
+    this.onAssignDriver,
   });
 
   String _getStatusLabel(String? status) {
     if (status == null || status.isEmpty) return 'Pending';
     
     switch (status.toLowerCase()) {
+      case 'pending_admin_approval':
+        return 'Pending Admin Approval';
       case 'pending':
         return 'Pending';
       case 'confirmed':
         return 'Confirmed';
       case 'processing':
         return 'Processing';
+      case 'waiting_for_production':
+        return 'Waiting for Production';
+      case 'waiting_for_qc':
+        return 'Waiting for QC';
+      case 'ready_for_delivery':
+        return 'Ready for Delivery';
+      case 'out_for_delivery':
+        return 'Out for Delivery';
+      case 'completed':
+        return 'Completed';
       case 'shipped':
         return 'Shipped';
       case 'delivered':
         return 'Delivered';
+      case 'rejected':
+        return 'Rejected';
       case 'cancelled':
         return 'Cancelled';
       default:
@@ -397,18 +639,32 @@ class OrderDetailSheet extends StatelessWidget {
     if (status == null || status.isEmpty) return Colors.orange;
     
     switch (status.toLowerCase()) {
+      case 'pending_admin_approval':
+        return Colors.deepOrange;
       case 'pending':
         return Colors.orange;
       case 'confirmed':
         return Colors.blue;
       case 'processing':
         return Colors.blue;
+      case 'waiting_for_production':
+        return Colors.purple;
+      case 'waiting_for_qc':
+        return Colors.teal;
+      case 'ready_for_delivery':
+        return Colors.green;
+      case 'out_for_delivery':
+        return Colors.orange;
+      case 'completed':
+        return Colors.teal;
       case 'shipped':
         return Colors.purple;
       case 'delivered':
         return Colors.green;
       case 'cancelled':
         return Colors.red;
+      case 'rejected':
+        return Colors.redAccent;
       default:
         return Colors.grey;
     }
@@ -482,6 +738,8 @@ class OrderDetailSheet extends StatelessWidget {
     final orderItems = order['order_items'] as List? ?? [];
     final shippingAddress = order['shipping_address'] as Map<String, dynamic>?;
     final billingAddress = order['billing_address'] as Map<String, dynamic>?;
+    final requiresProduction = order['requires_production'] == true;
+    final requiresCustomization = order['requires_customization'] == true;
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.9,
@@ -616,6 +874,8 @@ class OrderDetailSheet extends StatelessWidget {
                     _buildDetailRow('Estimated Delivery', _formatDate(order['estimated_delivery_date'])),
                   if (order['delivered_at'] != null)
                     _buildDetailRow('Delivered At', _formatDate(order['delivered_at'])),
+                  _buildDetailRow('Requires Production', requiresProduction ? 'Yes' : 'No'),
+                  _buildDetailRow('Customization', requiresCustomization ? 'Requested' : 'None'),
                   const SizedBox(height: 16),
                   
                   // Customer Information
@@ -678,6 +938,29 @@ class OrderDetailSheet extends StatelessWidget {
                     ],
                   
                   // Notes
+                  if (order['customization_notes'] != null &&
+                      order['customization_notes'].toString().isNotEmpty)
+                    ...[
+                      _buildSectionTitle('Customization Notes'),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.blue.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.blue.shade100),
+                        ),
+                        child: Text(
+                          order['customization_notes'],
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.blue.shade900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                   if (order['notes'] != null && order['notes'].toString().isNotEmpty)
                     ...[
                       _buildSectionTitle('Notes'),
@@ -700,11 +983,60 @@ class OrderDetailSheet extends StatelessWidget {
                       ),
                     ],
                   
-                  // Status Update Section
+                  if (currentStatus == 'pending_admin_approval' && (onApprove != null || onReject != null)) ...[
+                    const SizedBox(height: 24),
+                    _buildSectionTitle('Admin Approval'),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        if (onApprove != null)
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: onApprove,
+                              icon: const Icon(Icons.check_circle),
+                              label: const Text('Approve Order'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.green,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                              ),
+                            ),
+                          ),
+                        if (onApprove != null && onReject != null)
+                          const SizedBox(width: 12),
+                        if (onReject != null)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: onReject,
+                              icon: const Icon(Icons.cancel),
+                              label: const Text('Reject Order'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.red,
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+
                   const SizedBox(height: 24),
                   _buildSectionTitle('Update Order Status'),
                   const SizedBox(height: 12),
                   _buildStatusUpdateButtons(context, currentStatus),
+                  const SizedBox(height: 16),
+                  if (onAssignDriver != null &&
+                      currentStatus == 'ready_for_delivery')
+                    ElevatedButton.icon(
+                      onPressed: onAssignDriver,
+                      icon: const Icon(Icons.local_shipping),
+                      label: const Text('Assign Delivery Driver'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.teal,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -716,6 +1048,13 @@ class OrderDetailSheet extends StatelessWidget {
 
   Widget _buildStatusUpdateButtons(BuildContext context, String? currentStatus) {
     final status = currentStatus?.toLowerCase() ?? 'pending';
+    
+    if (status == 'pending_admin_approval') {
+      return Text(
+        'Approve or reject this order before updating its workflow status.',
+        style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+      );
+    }
     
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -954,6 +1293,228 @@ class OrderDetailSheet extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class AssignDriverSheet extends StatefulWidget {
+  final Map<String, dynamic> order;
+  final Map<String, dynamic> shipping;
+  final List<Map<String, dynamic>> drivers;
+  final Map<String, dynamic>? existingAssignment;
+  final Future<void> Function(
+    String driverId,
+    DateTime? deliveryDate,
+    String? timeSlot,
+    String? notes,
+  ) onSubmit;
+
+  const AssignDriverSheet({
+    super.key,
+    required this.order,
+    required this.shipping,
+    required this.drivers,
+    this.existingAssignment,
+    required this.onSubmit,
+  });
+
+  @override
+  State<AssignDriverSheet> createState() => _AssignDriverSheetState();
+}
+
+class _AssignDriverSheetState extends State<AssignDriverSheet> {
+  String? _selectedDriverId;
+  DateTime? _selectedDate;
+  final TextEditingController _timeSlotController = TextEditingController();
+  final TextEditingController _notesController = TextEditingController();
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final assignment = widget.existingAssignment;
+    if (assignment != null) {
+      _selectedDriverId = assignment['driver_id'] as String?;
+      final dateValue = assignment['delivery_date'] as String?;
+      if (dateValue != null) {
+        _selectedDate = DateTime.tryParse(dateValue);
+      }
+      _timeSlotController.text = assignment['delivery_time_slot']?.toString() ?? '';
+      _notesController.text = assignment['delivery_notes']?.toString() ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _timeSlotController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final orderNumber = widget.order['order_number'] ?? 'N/A';
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'Assign Driver • $orderNumber',
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context, false),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Select Driver',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: _selectedDriverId,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  hintText: 'Choose driver',
+                ),
+                items: widget.drivers
+                    .map(
+                      (driver) => DropdownMenuItem<String>(
+                        value: driver['id'] as String,
+                        child: Text(driver['full_name'] ?? 'Driver'),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  setState(() => _selectedDriverId = value);
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Delivery Date',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: () async {
+                  final now = DateTime.now();
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _selectedDate ?? now,
+                    firstDate: now.subtract(const Duration(days: 1)),
+                    lastDate: now.add(const Duration(days: 365)),
+                  );
+                  if (picked != null) {
+                    setState(() => _selectedDate = picked);
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade300),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.calendar_today, size: 20),
+                      const SizedBox(width: 12),
+                      Text(
+                        _selectedDate == null
+                            ? 'Pick a date'
+                            : '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}',
+                      ),
+                      const Spacer(),
+                      const Icon(Icons.edit_calendar_outlined),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _timeSlotController,
+                decoration: const InputDecoration(
+                  labelText: 'Preferred Time Slot',
+                  hintText: 'e.g., Morning, Afternoon, 1-3PM',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _notesController,
+                decoration: const InputDecoration(
+                  labelText: 'Notes for Driver (optional)',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 24),
+              ElevatedButton(
+                onPressed: _isSaving
+                    ? null
+                    : () async {
+                        if (_selectedDriverId == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please select a driver.')),
+                          );
+                          return;
+                        }
+                        setState(() => _isSaving = true);
+                        try {
+                          await widget.onSubmit(
+                            _selectedDriverId!,
+                            _selectedDate,
+                            _timeSlotController.text.trim().isEmpty
+                                ? null
+                                : _timeSlotController.text.trim(),
+                            _notesController.text.trim().isEmpty
+                                ? null
+                                : _notesController.text.trim(),
+                          );
+                          if (mounted) {
+                            Navigator.pop(context, true);
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Failed to assign driver: $e')),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => _isSaving = false);
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.teal,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+                child: Text(_isSaving ? 'Assigning...' : 'Assign Driver'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

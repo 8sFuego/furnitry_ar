@@ -6,23 +6,29 @@ class ProductionService {
   final SupabaseClient _supabase = Supabase.instance.client;
   final OrderWorkflowService _workflowService = OrderWorkflowService();
 
-  // Get orders for production based on production_status
+  // Get orders for production workflow
   Future<List<Map<String, dynamic>>> getProductionOrders({
     String? productionStatus,
-    List<String>? allowedStatuses,
   }) async {
     try {
-      final statusFilters = allowedStatuses ?? ['pending', 'in_production'];
-
       var query = _supabase.from('orders').select('''
             *,
             users!orders_customer_id_fkey(full_name, email),
             order_items(*)
           ''');
 
-      if (statusFilters.isNotEmpty) {
-        query = query.inFilter('production_status', statusFilters);
+      final statuses = <String>[
+        if (productionStatus != null) productionStatus else ...[
+          'waiting_for_production',
+          'in_production',
+        ]
+      ];
+
+      if (statuses.isNotEmpty) {
+        query = query.inFilter('status', statuses);
       }
+
+      query = query.eq('requires_production', true);
 
       if (productionStatus != null) {
         query = query.eq('production_status', productionStatus);
@@ -89,84 +95,50 @@ class ProductionService {
     }
   }
 
-  // Update production status and return the updated order row
-  Future<Map<String, dynamic>?> updateProductionStatus({
+  Future<void> startProduction(String orderId) async {
+    await _updateProductionWorkflow(
+      orderId: orderId,
+      orderStatus: 'in_production',
+      productionStatus: 'in_progress',
+    );
+  }
+
+  Future<void> markProductionDone(String orderId) async {
+    await _updateProductionWorkflow(
+      orderId: orderId,
+      orderStatus: 'waiting_for_qc',
+      productionStatus: 'pending',
+    );
+    await _workflowService.ensureQualityChecksForOrder(orderId);
+  }
+
+  Future<void> _updateProductionWorkflow({
     required String orderId,
+    required String orderStatus,
     required String productionStatus,
   }) async {
-    try {
-      final now = DateTime.now().toIso8601String();
+    final now = DateTime.now().toIso8601String();
 
-      await _supabase
-          .from('orders')
-          .update({'production_status': productionStatus, 'updated_at': now})
-          .eq('id', orderId);
+    await _supabase.from('orders').update({
+      'status': orderStatus,
+      'production_status': productionStatus,
+      'updated_at': now,
+    }).eq('id', orderId);
 
-      final productionOrderStatus = _mapOrderStatusToProduction(
-        productionStatus,
-      );
+    await _supabase
+        .from('production_orders')
+        .update({
+          'status': productionStatus == 'in_progress'
+              ? 'in_progress'
+              : productionStatus == 'pending'
+                  ? 'quality_check'
+                  : productionStatus,
+          'updated_at': now,
+          if (productionStatus == 'in_progress') 'start_date': now,
+          if (productionStatus == 'pending') 'actual_completion_date': now,
+        })
+        .eq('order_id', orderId);
 
-      final updatePayload = {
-        'status': productionOrderStatus,
-        'updated_at': now,
-        if (productionOrderStatus == 'in_progress') 'start_date': now,
-        if (productionOrderStatus == 'completed') 'actual_completion_date': now,
-      };
-
-      final statusesToAffect = _statusesToAffect(productionOrderStatus);
-      var updateQuery = _supabase
-          .from('production_orders')
-          .update(updatePayload)
-          .eq('order_id', orderId);
-      if (statusesToAffect != null && statusesToAffect.isNotEmpty) {
-        updateQuery = updateQuery.inFilter('status', statusesToAffect);
-      }
-
-      await updateQuery;
-
-      if (productionOrderStatus == 'quality_check') {
-        await _workflowService.ensureQualityChecksForOrder(orderId);
-      } else {
-        await _workflowService.refreshOrderProductionStatus(orderId);
-      }
-
-      return getOrderById(orderId);
-    } catch (e) {
-      throw Exception('Failed to update production status: $e');
-    }
-  }
-
-  String _mapOrderStatusToProduction(String status) {
-    switch (status) {
-      case 'in_production':
-        return 'in_progress';
-      case 'quality_check':
-        return 'quality_check';
-      case 'ready_to_ship':
-        return 'completed';
-      default:
-        return 'pending';
-    }
-  }
-
-  List<String>? _statusesToAffect(String productionOrderStatus) {
-    switch (productionOrderStatus) {
-      case 'in_progress':
-        return ['pending', 'assigned', 'on_hold'];
-      case 'quality_check':
-        return ['pending', 'in_progress', 'assigned'];
-      case 'completed':
-        return ['quality_check', 'in_progress'];
-      case 'pending':
-        return [
-          'pending',
-          'assigned',
-          'in_progress',
-          'quality_check',
-          'on_hold',
-        ];
-      default:
-        return null;
-    }
+    await _workflowService.refreshOrderProductionStatus(orderId);
   }
 }

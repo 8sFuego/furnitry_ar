@@ -65,6 +65,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _billingCountryController = TextEditingController();
 
   final _notesController = TextEditingController();
+  final _customizationNotesController = TextEditingController();
+  bool _requiresCustomization = false;
   final _referenceNumberController = TextEditingController();
 
   @override
@@ -89,6 +91,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _billingPostalCodeController.dispose();
     _billingCountryController.dispose();
     _notesController.dispose();
+    _customizationNotesController.dispose();
     _referenceNumberController.dispose();
     super.dispose();
   }
@@ -566,6 +569,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         deliveryMethod: _deliveryMethod,
         notes: _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
         selectedCartItemIds: widget.selectedCartItemIds,
+        requiresCustomization: _requiresCustomization,
+        customizationNotes: _requiresCustomization
+            ? (_customizationNotesController.text.trim().isEmpty
+                ? null
+                : _customizationNotesController.text.trim())
+            : null,
       );
 
       // Create payment record
@@ -1208,6 +1217,36 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
               const SizedBox(height: 24),
 
+              // Customization Request
+              _buildSectionHeader('Customization Request', Icons.design_services),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                value: _requiresCustomization,
+                onChanged: (value) {
+                  setState(() {
+                    _requiresCustomization = value;
+                    if (!value) {
+                      _customizationNotesController.clear();
+                    }
+                  });
+                },
+                title: const Text('Request customization for this order'),
+                subtitle: const Text('Toggle on if you want modifications or personalized details.'),
+                contentPadding: EdgeInsets.zero,
+              ),
+              if (_requiresCustomization) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _customizationNotesController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    hintText: 'Describe your customization request...',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 24),
+              ],
+
               // Order Notes
               _buildSectionHeader('Order Notes (Optional)', Icons.note),
               const SizedBox(height: 12),
@@ -1215,7 +1254,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 controller: _notesController,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  hintText: 'Any special instructions...',
+                  hintText: 'Any special instructions (e.g., delivery details)...',
                   border: OutlineInputBorder(),
                 ),
               ),

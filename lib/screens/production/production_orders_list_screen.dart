@@ -27,7 +27,6 @@ class _ProductionOrdersListScreenState
     try {
       final orders = await _productionService.getProductionOrders(
         productionStatus: _selectedStatus,
-        allowedStatuses: const ['pending', 'in_production'],
       );
       setState(() {
         _orders = orders;
@@ -93,12 +92,16 @@ class _ProductionOrdersListScreenState
                     items: const [
                       DropdownMenuItem(value: null, child: Text('All Status')),
                       DropdownMenuItem(
-                        value: 'pending',
-                        child: Text('Pending'),
+                        value: 'waiting_for_production',
+                        child: Text('Waiting for Production'),
                       ),
                       DropdownMenuItem(
                         value: 'in_production',
                         child: Text('In Production'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'waiting_for_qc',
+                        child: Text('Waiting for QC'),
                       ),
                     ],
                     onChanged: (value) {
@@ -141,14 +144,11 @@ class _ProductionOrdersListScreenState
                           margin: const EdgeInsets.only(bottom: 12),
                           child: ListTile(
                             leading: CircleAvatar(
-                              backgroundColor: _getStatusColor(
-                                order['production_status'],
-                              ).withOpacity(0.1),
+                              backgroundColor:
+                                  _getStatusColor(order['status']).withOpacity(0.1),
                               child: Icon(
-                                Icons.shopping_cart_outlined,
-                                color: _getStatusColor(
-                                  order['production_status'],
-                                ),
+                                Icons.precision_manufacturing,
+                                color: _getStatusColor(order['status']),
                               ),
                             ),
                             title: Text(
@@ -168,8 +168,10 @@ class _ProductionOrdersListScreenState
                                   Text(
                                     'Order Date: ${_formatDate(order['created_at'])}',
                                   ),
-                                const SizedBox(height: 4),
-                                _buildStatusChip(order['production_status']),
+                                const SizedBox(height: 8),
+                                _buildStatusChip(order['status']),
+                                const SizedBox(height: 8),
+                                _buildActionButtons(order),
                               ],
                             ),
                             onTap: () {
@@ -207,16 +209,12 @@ class _ProductionOrdersListScreenState
 
   Color _getStatusColor(String? status) {
     switch (status) {
-      case 'pending':
+      case 'waiting_for_production':
         return Colors.blue;
       case 'in_production':
         return Colors.orange;
-      case 'quality_check':
+      case 'waiting_for_qc':
         return Colors.purple;
-      case 'ready_to_ship':
-        return Colors.teal;
-      case 'shipped':
-        return Colors.green;
       default:
         return Colors.grey;
     }
@@ -224,16 +222,12 @@ class _ProductionOrdersListScreenState
 
   String _getStatusLabel(String? status) {
     switch (status) {
-      case 'pending':
-        return 'Pending';
+      case 'waiting_for_production':
+        return 'Waiting for Production';
       case 'in_production':
         return 'In Production';
-      case 'quality_check':
-        return 'Quality Check';
-      case 'ready_to_ship':
-        return 'Ready to Ship';
-      case 'shipped':
-        return 'Shipped';
+      case 'waiting_for_qc':
+        return 'Waiting for QC';
       default:
         return 'Unknown';
     }
@@ -249,6 +243,80 @@ class _ProductionOrdersListScreenState
     }
   }
 
+  Widget _buildActionButtons(Map<String, dynamic> order) {
+    final status = order['status'] as String? ?? '';
+
+    if (status == 'waiting_for_production') {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: ElevatedButton.icon(
+          onPressed: () => _handleStartProduction(order['id']?.toString() ?? ''),
+          icon: const Icon(Icons.play_arrow),
+          label: const Text('Start Production'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.blue,
+            foregroundColor: Colors.white,
+          ),
+        ),
+      );
+    }
+
+    if (status == 'in_production') {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: ElevatedButton.icon(
+          onPressed: () => _handleMarkDone(order['id']?.toString() ?? ''),
+          icon: const Icon(Icons.check_circle),
+          label: const Text('Mark Production Done'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.green.shade600,
+            foregroundColor: Colors.white,
+          ),
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
+  Future<void> _handleStartProduction(String orderId) async {
+    if (orderId.isEmpty) return;
+    try {
+      await _productionService.startProduction(orderId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Production started')),
+        );
+      }
+      _loadOrders();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleMarkDone(String orderId) async {
+    if (orderId.isEmpty) return;
+    try {
+      await _productionService.markProductionDone(orderId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Order sent to QC')),
+        );
+      }
+      _loadOrders();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
   void _showOrderDetails(Map<String, dynamic> order) async {
     // Fetch full order details with items
     try {
@@ -260,8 +328,7 @@ class _ProductionOrdersListScreenState
           backgroundColor: Colors.transparent,
           builder: (context) => ProductionOrderDetailSheet(
             order: fullOrder,
-            onStatusUpdated: _loadOrders,
-            onOrderUpdated: _handleOrderUpdated,
+            onWorkflowChanged: _loadOrders,
           ),
         );
       }
@@ -274,35 +341,17 @@ class _ProductionOrdersListScreenState
     }
   }
 
-  void _handleOrderUpdated(Map<String, dynamic> updatedOrder) {
-    setState(() {
-      _orders = _orders.map((order) {
-        return _idsMatch(order['id'], updatedOrder['id'])
-            ? {...order, ...updatedOrder}
-            : order;
-      }).toList();
-    });
-  }
-
-  bool _idsMatch(dynamic a, dynamic b) {
-    final idA = a is String ? a : a?.toString();
-    final idB = b is String ? b : b?.toString();
-    if (idA == null || idB == null) return false;
-    return idA == idB;
-  }
 }
 
 // Production Order Detail Sheet
 class ProductionOrderDetailSheet extends StatefulWidget {
   final Map<String, dynamic> order;
-  final VoidCallback? onStatusUpdated;
-  final ValueChanged<Map<String, dynamic>>? onOrderUpdated;
+  final VoidCallback? onWorkflowChanged;
 
   const ProductionOrderDetailSheet({
     super.key,
     required this.order,
-    this.onStatusUpdated,
-    this.onOrderUpdated,
+    this.onWorkflowChanged,
   });
 
   @override
@@ -314,30 +363,24 @@ class _ProductionOrderDetailSheetState
     extends State<ProductionOrderDetailSheet> {
   final _productionService = ProductionService();
   late Map<String, dynamic> _order;
-  String? _selectedStatus;
-  bool _isUpdating = false;
+  bool _isActionInProgress = false;
 
   @override
   void initState() {
     super.initState();
     _order = Map<String, dynamic>.from(widget.order);
-    _selectedStatus = _order['production_status'] as String?;
   }
 
   String _getStatusLabel(String? status) {
     if (status == null || status.isEmpty) return 'Pending';
 
     switch (status.toLowerCase()) {
-      case 'pending':
-        return 'Pending';
+      case 'waiting_for_production':
+        return 'Waiting for Production';
       case 'in_production':
         return 'In Production';
-      case 'quality_check':
-        return 'Quality Check';
-      case 'ready_to_ship':
-        return 'Ready to Ship';
-      case 'shipped':
-        return 'Shipped';
+      case 'waiting_for_qc':
+        return 'Waiting for QC';
       default:
         return status.toUpperCase();
     }
@@ -347,16 +390,12 @@ class _ProductionOrderDetailSheetState
     if (status == null || status.isEmpty) return Colors.orange;
 
     switch (status.toLowerCase()) {
-      case 'pending':
+      case 'waiting_for_production':
         return Colors.blue;
       case 'in_production':
         return Colors.orange;
-      case 'quality_check':
+      case 'waiting_for_qc':
         return Colors.purple;
-      case 'ready_to_ship':
-        return Colors.teal;
-      case 'shipped':
-        return Colors.green;
       default:
         return Colors.grey;
     }
@@ -393,64 +432,50 @@ class _ProductionOrderDetailSheetState
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _updateStatus(String newStatus) async {
+  Future<void> _startProduction() async {
+    if (_isActionInProgress) return;
     final orderId = _order['id']?.toString();
-    if (orderId == null || orderId.isEmpty) {
-      _showSnack('Cannot update status: missing order ID');
-      return;
-    }
+    if (orderId == null) return;
 
-    setState(() => _isUpdating = true);
-
+    setState(() => _isActionInProgress = true);
     try {
-      final updatedOrder = await _productionService.updateProductionStatus(
-        orderId: orderId,
-        productionStatus: newStatus,
-      );
-
+      await _productionService.startProduction(orderId);
       setState(() {
-        final nextOrder = Map<String, dynamic>.from(updatedOrder ?? _order);
-        nextOrder['production_status'] = newStatus;
-        _order = nextOrder;
-        _selectedStatus = newStatus;
+        _order['status'] = 'in_production';
+        _order['production_status'] = 'in_progress';
       });
-
-      widget.onOrderUpdated?.call(_order);
-      widget.onStatusUpdated?.call();
-      _showSnack('Production status updated to ${_getStatusLabel(newStatus)}');
+      widget.onWorkflowChanged?.call();
+      _showSnack('Production started');
     } catch (e) {
-      _showSnack('Failed to update status: $e');
+      _showSnack('Failed to start production: $e');
     } finally {
       if (mounted) {
-        setState(() => _isUpdating = false);
+        setState(() => _isActionInProgress = false);
       }
     }
   }
 
-  void _handleSaveStatus() {
-    final selected = _selectedStatus;
-    final currentStatus = _order['production_status'] as String?;
+  Future<void> _markProductionDone() async {
+    if (_isActionInProgress) return;
+    final orderId = _order['id']?.toString();
+    if (orderId == null) return;
 
-    if (selected == null || selected.isEmpty) {
-      _showSnack('Select a production status first');
-      return;
+    setState(() => _isActionInProgress = true);
+    try {
+      await _productionService.markProductionDone(orderId);
+      setState(() {
+        _order['status'] = 'waiting_for_qc';
+        _order['production_status'] = 'pending';
+      });
+      widget.onWorkflowChanged?.call();
+      _showSnack('Order sent to QC');
+    } catch (e) {
+      _showSnack('Failed to mark production done: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isActionInProgress = false);
+      }
     }
-
-    if (selected == currentStatus) {
-      _showSnack('Order already set to ${_getStatusLabel(selected)}');
-      return;
-    }
-
-    _updateStatus(selected);
-  }
-
-  void _handlePassToQualityCheck() {
-    final currentStatus = _order['production_status'] as String?;
-    if (currentStatus == 'quality_check') {
-      _showSnack('Order already passed to Quality Check');
-      return;
-    }
-    _updateStatus('quality_check');
   }
 
   @override
@@ -458,7 +483,6 @@ class _ProductionOrderDetailSheetState
     final orderNumber = _order['order_number'] ?? 'N/A';
     final customerName = _order['users']?['full_name'] ?? 'Unknown';
     final customerEmail = _order['users']?['email'] ?? '';
-    final productionStatus = _order['production_status'] as String?;
     final orderStatus = _order['status'] as String?;
     final orderItems = _order['order_items'] as List? ?? [];
     final shippingAddress = _order['shipping_address'] as Map<String, dynamic>?;
@@ -510,11 +534,11 @@ class _ProductionOrderDetailSheetState
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: _getStatusColor(productionStatus).withOpacity(0.1),
+                      color: _getStatusColor(orderStatus).withOpacity(0.1),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: _getStatusColor(
-                          productionStatus,
+                          orderStatus,
                         ).withOpacity(0.3),
                       ),
                     ),
@@ -522,7 +546,7 @@ class _ProductionOrderDetailSheetState
                       children: [
                         Icon(
                           Icons.info_outline,
-                          color: _getStatusColor(productionStatus),
+                          color: _getStatusColor(orderStatus),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -538,11 +562,9 @@ class _ProductionOrderDetailSheetState
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                _getStatusLabel(
-                                  _order['production_status'] as String?,
-                                ),
+                                _getStatusLabel(orderStatus),
                                 style: TextStyle(
-                                  color: _getStatusColor(productionStatus),
+                                  color: _getStatusColor(orderStatus),
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
                                 ),
@@ -666,6 +688,7 @@ class _ProductionOrderDetailSheetState
   }
 
   Widget _buildProductionActionsCard() {
+    final status = (_order['status'] as String?) ?? '';
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -686,72 +709,49 @@ class _ProductionOrderDetailSheetState
               ),
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: _selectedStatus,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: 'Production Status',
+            if (status == 'waiting_for_production')
+              ElevatedButton.icon(
+                onPressed: _isActionInProgress ? null : _startProduction,
+                icon: _isActionInProgress
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.play_arrow),
+                label: Text(
+                  _isActionInProgress ? 'Starting...' : 'Start Production',
+                ),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  backgroundColor: Colors.blue,
+                  foregroundColor: Colors.white,
+                ),
+              )
+            else if (status == 'in_production')
+              ElevatedButton.icon(
+                onPressed: _isActionInProgress ? null : _markProductionDone,
+                icon: _isActionInProgress
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.check_circle_outline),
+                label: Text(
+                  _isActionInProgress ? 'Updating...' : 'Mark Production Done',
+                ),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  backgroundColor: Colors.green.shade600,
+                  foregroundColor: Colors.white,
+                ),
+              )
+            else
+              Text(
+                'No production actions available for this status.',
+                style: TextStyle(color: Colors.grey.shade600),
               ),
-              items: const [
-                DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                DropdownMenuItem(
-                  value: 'in_production',
-                  child: Text('In Production'),
-                ),
-                DropdownMenuItem(
-                  value: 'quality_check',
-                  child: Text('Quality Check'),
-                ),
-                DropdownMenuItem(
-                  value: 'ready_to_ship',
-                  child: Text('Ready to Ship'),
-                ),
-              ],
-              onChanged: _isUpdating
-                  ? null
-                  : (value) {
-                      setState(() => _selectedStatus = value);
-                    },
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _isUpdating ? null : _handleSaveStatus,
-                    icon: _isUpdating
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Colors.white,
-                              ),
-                            ),
-                          )
-                        : const Icon(Icons.save_outlined),
-                    label: Text(_isUpdating ? 'Updating...' : 'Save Status'),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _isUpdating ? null : _handlePassToQualityCheck,
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: const Text('Pass to QC'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      foregroundColor: Colors.purple,
-                      side: const BorderSide(color: Colors.purple),
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ],
         ),
       ),
@@ -880,3 +880,5 @@ class _ProductionOrderDetailSheetState
     );
   }
 }
+
+

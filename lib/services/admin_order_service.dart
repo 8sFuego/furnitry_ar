@@ -114,6 +114,47 @@ class AdminOrderService {
     }
   }
 
+  Future<void> approveOrder(String orderId) async {
+    try {
+      final order = await _supabase
+          .from('orders')
+          .select('requires_production')
+          .eq('id', orderId)
+          .maybeSingle();
+
+      if (order == null) {
+        throw Exception('Order not found');
+      }
+
+      final requiresProduction = order['requires_production'] == true;
+      final status = requiresProduction ? 'waiting_for_production' : 'waiting_for_qc';
+      final productionStatus = requiresProduction ? 'pending' : 'quality_check';
+
+      await _supabase.from('orders').update({
+        'status': status,
+        'production_status': productionStatus,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', orderId);
+
+      await _workflowService.syncOrderPipeline(orderId);
+    } catch (e) {
+      throw Exception('Failed to approve order: $e');
+    }
+  }
+
+  Future<void> rejectOrder(String orderId, {String? reason}) async {
+    try {
+      await _supabase.from('orders').update({
+        'status': 'rejected',
+        'production_status': 'not_required',
+        if (reason != null && reason.isNotEmpty) 'admin_notes': reason,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', orderId);
+    } catch (e) {
+      throw Exception('Failed to reject order: $e');
+    }
+  }
+
   // Update order
   Future<void> updateOrder(String orderId, Map<String, dynamic> updates) async {
     try {
@@ -141,12 +182,19 @@ class AdminOrderService {
 
       final stats = {
         'total': orders.length,
+        'pending_admin_approval':
+            orders.where((o) => o['status'] == 'pending_admin_approval').length,
         'pending': orders.where((o) => o['status'] == 'pending').length,
         'confirmed': orders.where((o) => o['status'] == 'confirmed').length,
         'processing': orders.where((o) => o['status'] == 'processing').length,
+        'waiting_for_production':
+            orders.where((o) => o['status'] == 'waiting_for_production').length,
+        'waiting_for_qc':
+            orders.where((o) => o['status'] == 'waiting_for_qc').length,
         'shipped': orders.where((o) => o['status'] == 'shipped').length,
         'delivered': orders.where((o) => o['status'] == 'delivered').length,
         'cancelled': orders.where((o) => o['status'] == 'cancelled').length,
+        'rejected': orders.where((o) => o['status'] == 'rejected').length,
         'total_revenue': totalRevenue,
         'paid': orders.where((o) => o['payment_status'] == 'paid').length,
         'pending_payment': orders

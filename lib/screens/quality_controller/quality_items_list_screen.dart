@@ -13,6 +13,7 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
   final _qualityService = QualityControllerService();
 
   List<Map<String, dynamic>> _items = [];
+  final Set<String> _ordersPackaging = {};
   bool _isLoading = true;
   String? _selectedStatus;
   String? _error;
@@ -32,7 +33,7 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
     try {
       final items = await _qualityService.getQualityItems(
         status: _selectedStatus,
-        allowedStatuses: const ['pending', 'in_progress', 'passed', 'failed'],
+        allowedStatuses: const ['pending', 'in_progress', 'approved', 'failed'],
       );
       if (mounted) {
         setState(() {
@@ -105,7 +106,7 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
                 value: 'in_progress',
                 child: Text('In Progress'),
               ),
-              DropdownMenuItem(value: 'passed', child: Text('Passed')),
+              DropdownMenuItem(value: 'approved', child: Text('Approved')),
               DropdownMenuItem(value: 'failed', child: Text('Failed')),
             ],
             onChanged: (value) {
@@ -166,53 +167,139 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
       );
     }
 
+    final grouped = _groupItemsByOrder(_items);
+
     return ListView.builder(
       padding: const EdgeInsets.all(24),
-      itemCount: _items.length,
+      itemCount: grouped.length,
       itemBuilder: (context, index) {
-        final item = _items[index];
-        return _buildItemCard(item);
+        final group = grouped[index];
+        return _buildOrderCard(group);
       },
     );
   }
 
-  Widget _buildItemCard(Map<String, dynamic> item) {
-    final orderItem = item['order_items'] as Map<String, dynamic>?;
-    final order = item['orders'] as Map<String, dynamic>?;
-    final furniture = orderItem?['furniture'] as Map<String, dynamic>?;
-    final furnitureName =
-        orderItem?['furniture_name'] ?? furniture?['name'] ?? 'Furniture Item';
-    final orderNumber = order?['order_number'] ?? 'N/A';
-    final customer = order?['users']?['full_name'] ?? 'Customer';
-    final createdAt = item['created_at'];
-    final quantity = (orderItem?['quantity'] as num?)?.toInt() ?? 0;
+  List<_OrderGroup> _groupItemsByOrder(List<Map<String, dynamic>> items) {
+    final Map<String, _OrderGroup> groups = {};
+    for (final item in items) {
+      final order = item['orders'] as Map<String, dynamic>?;
+      final orderId = order?['id'] as String?;
+      if (orderId == null) continue;
+
+      groups.putIfAbsent(
+        orderId,
+        () => _OrderGroup(orderId: orderId, order: order ?? {}),
+      );
+
+      groups[orderId]!.items.add(item);
+    }
+    return groups.values.toList();
+  }
+
+  Widget _buildOrderCard(_OrderGroup group) {
+    final order = group.order;
+    final orderNumber = order['order_number'] ?? 'N/A';
+    final customer = order['users']?['full_name'] ?? 'Customer';
+    final orderStatus = order['status']?.toString();
+    final canMarkReady =
+        _canMarkReady(group.items) && orderStatus == 'waiting_for_qc';
+    final isPackaging = _ordersPackaging.contains(group.orderId);
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: _getStatusColor(item['status']).withOpacity(0.1),
-          child: Icon(
-            Icons.inventory_2_outlined,
-            color: _getStatusColor(item['status']),
-          ),
-        ),
-        title: Text(
-          furnitureName,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Column(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Order: $orderNumber'),
-            Text('Customer: $customer'),
-            Text('Quantity: $quantity'),
-            if (createdAt != null) Text('Assigned: ${_formatDate(createdAt)}'),
-            const SizedBox(height: 4),
-            _buildStatusChip(item['status'] as String?),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Order $orderNumber',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Customer: $customer',
+                        style: TextStyle(color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusChip(orderStatus),
+              ],
+            ),
+            const Divider(height: 24),
+            ...group.items.map(_buildItemSummary),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: canMarkReady && !isPackaging
+                  ? () => _handleMarkReady(group.orderId)
+                  : null,
+              icon: isPackaging
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.inventory_outlined),
+              label: Text(
+                canMarkReady
+                    ? 'Mark as Packaged / Ready for Delivery'
+                    : orderStatus == 'waiting_for_qc'
+                        ? 'Awaiting QC Approval'
+                        : 'Not Eligible',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor:
+                    canMarkReady ? Colors.teal : Colors.grey.shade400,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: Colors.grey.shade300,
+                disabledForegroundColor: Colors.white,
+              ),
+            ),
           ],
         ),
-        onTap: () {},
+      ),
+    );
+  }
+
+  Widget _buildItemSummary(Map<String, dynamic> item) {
+    final orderItem = item['order_items'] as Map<String, dynamic>?;
+    final furnitureName =
+        orderItem?['furniture_name'] ?? orderItem?['furniture']?['name'] ?? 'Item';
+    final quantity = (orderItem?['quantity'] as num?)?.toInt() ?? 0;
+    final status = item['status'] as String?;
+    final createdAt = item['created_at'];
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  furnitureName,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  'Quantity: $quantity • Assigned: ${_formatDate(createdAt)}',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          _buildStatusChip(status),
+        ],
       ),
     );
   }
@@ -243,11 +330,12 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
       case 'in_progress':
         return Colors.blue;
       case 'passed':
+      case 'approved':
         return Colors.green;
       case 'failed':
         return Colors.red;
-      case 'approved':
-        return Colors.teal;
+      case 'waiting_for_qc':
+        return Colors.deepPurple;
       default:
         return Colors.grey;
     }
@@ -260,11 +348,12 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
       case 'in_progress':
         return 'In Progress';
       case 'passed':
-        return 'Passed';
-      case 'failed':
-        return 'Failed';
       case 'approved':
         return 'Approved';
+      case 'failed':
+        return 'Failed';
+      case 'waiting_for_qc':
+        return 'Waiting for QC';
       default:
         return 'Unknown';
     }
@@ -281,4 +370,57 @@ class _QualityItemsListScreenState extends State<QualityItemsListScreen> {
       return value.toString();
     }
   }
+
+  bool _canMarkReady(List<Map<String, dynamic>> items) {
+    if (items.isEmpty) return false;
+    return items.every((item) {
+      final status = (item['status'] as String?)?.toLowerCase();
+      return status == 'approved' || status == 'passed';
+    });
+  }
+
+  Future<void> _handleMarkReady(String orderId) async {
+    setState(() {
+      _ordersPackaging.add(orderId);
+    });
+
+    try {
+      await _qualityService.markOrderReadyForDelivery(orderId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Order marked ready for delivery'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      await _loadItems();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to mark order ready: $e'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _ordersPackaging.remove(orderId);
+        });
+      }
+    }
+  }
+}
+
+class _OrderGroup {
+  _OrderGroup({
+    required this.orderId,
+    required this.order,
+  });
+
+  final String orderId;
+  final Map<String, dynamic> order;
+  final List<Map<String, dynamic>> items = [];
 }

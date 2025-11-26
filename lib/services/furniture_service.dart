@@ -205,5 +205,37 @@ class FurnitureService {
       return [];
     }
   }
+
+  Future<Map<String, dynamic>?> findFurnitureVariant({
+    String? materialId,
+    String? finishId,
+    String? fabricId,
+  }) async {
+    if (materialId == null && finishId == null && fabricId == null) {
+      return null;
+    }
+
+    try {
+      var query = _supabase
+          .from('furniture')
+          .select('id, name, ar_model_url, product_details')
+          .eq('is_active', true);
+
+      if (materialId != null) {
+        query = query.eq('product_details->>material_id', materialId);
+      }
+      if (finishId != null) {
+        query = query.eq('product_details->>finish_id', finishId);
+      }
+      if (fabricId != null) {
+        query = query.eq('product_details->>fabric_id', fabricId);
+      }
+
+      final result = await query.limit(1).maybeSingle();
+      return result;
+    } catch (e) {
+      return null;
+    }
+  }
 }
 

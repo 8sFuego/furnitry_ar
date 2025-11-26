@@ -40,7 +40,7 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
     });
     try {
       final items = await _qualityService.getQualityItems(
-        allowedStatuses: const ['pending', 'in_progress', 'failed', 'passed'],
+        allowedStatuses: const ['pending', 'in_progress', 'failed', 'approved', 'passed'],
       );
       if (mounted) {
         setState(() {
@@ -258,7 +258,7 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
                   value: 'in_progress',
                   child: Text('In Progress'),
                 ),
-                DropdownMenuItem(value: 'passed', child: Text('Passed')),
+                DropdownMenuItem(value: 'approved', child: Text('Approved')),
                 DropdownMenuItem(value: 'failed', child: Text('Failed')),
               ],
               onChanged: _isUpdating
@@ -313,6 +313,8 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
 
   String _statusLabel(String? status) {
     switch (status) {
+      case 'approved':
+        return 'Approved';
       case 'passed':
         return 'Passed';
       case 'failed':

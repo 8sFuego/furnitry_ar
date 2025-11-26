@@ -1,16 +1,23 @@
 import 'package:flutter/material.dart';
 
+import '../../services/delivery_service.dart';
+
 class DeliveryAssignmentsListScreen extends StatefulWidget {
   const DeliveryAssignmentsListScreen({super.key});
 
   @override
-  State<DeliveryAssignmentsListScreen> createState() => _DeliveryAssignmentsListScreenState();
+  State<DeliveryAssignmentsListScreen> createState() =>
+      _DeliveryAssignmentsListScreenState();
 }
 
-class _DeliveryAssignmentsListScreenState extends State<DeliveryAssignmentsListScreen> {
+class _DeliveryAssignmentsListScreenState
+    extends State<DeliveryAssignmentsListScreen> {
+  final _deliveryService = DeliveryService();
+
   List<Map<String, dynamic>> _assignments = [];
   bool _isLoading = true;
   String? _selectedStatus;
+  String? _error;
 
   @override
   void initState() {
@@ -19,32 +26,27 @@ class _DeliveryAssignmentsListScreenState extends State<DeliveryAssignmentsListS
   }
 
   Future<void> _loadAssignments() async {
-    setState(() => _isLoading = true);
-    // TODO: Load assignments from database
-    await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
     setState(() {
-      _assignments = [
-        {
-          'id': '1',
-          'order_number': 'ORD-001',
-          'customer_name': 'John Doe',
-          'address': '123 Main St, City',
-          'status': 'assigned',
-          'delivery_date': '2024-01-20',
-          'phone': '+1234567890',
-        },
-        {
-          'id': '2',
-          'order_number': 'ORD-002',
-          'customer_name': 'Jane Smith',
-          'address': '456 Oak Ave, City',
-          'status': 'in_transit',
-          'delivery_date': '2024-01-19',
-          'phone': '+1234567891',
-        },
-      ];
-      _isLoading = false;
+      _isLoading = true;
+      _error = null;
     });
+
+    try {
+      final assignments =
+          await _deliveryService.getAssignments(status: _selectedStatus);
+      if (mounted) {
+        setState(() => _assignments = assignments);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   @override
@@ -84,14 +86,26 @@ class _DeliveryAssignmentsListScreenState extends State<DeliveryAssignmentsListS
                     style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                   ),
                   const Spacer(),
-                  DropdownButton<String>(
+                  DropdownButton<String?>(
                     value: _selectedStatus,
                     hint: const Text('All Status'),
                     items: const [
-                      DropdownMenuItem(value: null, child: Text('All Status')),
-                      DropdownMenuItem(value: 'assigned', child: Text('Assigned')),
-                      DropdownMenuItem(value: 'in_transit', child: Text('In Transit')),
-                      DropdownMenuItem(value: 'delivered', child: Text('Delivered')),
+                      DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('All Status'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'ready_for_delivery',
+                        child: Text('Ready for Delivery'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'out_for_delivery',
+                        child: Text('Out for Delivery'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'delivered',
+                        child: Text('Delivered'),
+                      ),
                     ],
                     onChanged: (value) {
                       setState(() => _selectedStatus = value);
@@ -106,102 +120,171 @@ class _DeliveryAssignmentsListScreenState extends State<DeliveryAssignmentsListS
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
-                  : _assignments.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.assignment_outlined, size: 64, color: Colors.grey.shade400),
-                              const SizedBox(height: 16),
-                              Text('No deliveries assigned', style: TextStyle(color: Colors.grey.shade600)),
-                            ],
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.all(24),
-                          itemCount: _assignments.length,
-                          itemBuilder: (context, index) {
-                            final assignment = _assignments[index];
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        CircleAvatar(
-                                          backgroundColor: _getStatusColor(assignment['status']).withOpacity(0.1),
-                                          child: Icon(
-                                            Icons.local_shipping_outlined,
-                                            color: _getStatusColor(assignment['status']),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'Order ${assignment['order_number']}',
-                                                style: const TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              Text(
-                                                assignment['customer_name'],
-                                                style: TextStyle(
-                                                  fontSize: 14,
-                                                  color: Colors.grey.shade600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        _buildStatusChip(assignment['status']),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Divider(color: Colors.grey.shade200),
-                                    const SizedBox(height: 12),
-                                    Row(
-                                      children: [
-                                        Icon(Icons.location_on_outlined, size: 16, color: Colors.grey.shade600),
-                                        const SizedBox(width: 4),
-                                        Expanded(
-                                          child: Text(
-                                            assignment['address'],
-                                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      children: [
-                                        Icon(Icons.phone_outlined, size: 16, color: Colors.grey.shade600),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          assignment['phone'],
-                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                        ),
-                                        const SizedBox(width: 16),
-                                        Icon(Icons.calendar_today_outlined, size: 16, color: Colors.grey.shade600),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          assignment['delivery_date'],
-                                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
+                  : _error != null
+                      ? _buildError()
+                      : _assignments.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.delivery_dining_outlined,
+                                    size: 64,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'No deliveries found for this status',
+                                    style: TextStyle(color: Colors.grey.shade600),
+                                  ),
+                                ],
                               ),
-                            );
-                          },
+                            )
+                          : RefreshIndicator(
+                              onRefresh: _loadAssignments,
+                              child: ListView.builder(
+                                padding: const EdgeInsets.all(24),
+                                physics:
+                                    const AlwaysScrollableScrollPhysics(),
+                                itemCount: _assignments.length,
+                                itemBuilder: (context, index) {
+                                  final assignment = _assignments[index];
+                                  return _buildAssignmentCard(assignment);
+                                },
+                              ),
+                            ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildError() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.error_outline, size: 56, color: Colors.red.shade300),
+          const SizedBox(height: 12),
+          Text(
+            _error ?? 'Something went wrong',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 14),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: _loadAssignments,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Try again'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAssignmentCard(Map<String, dynamic> assignment) {
+    final order = assignment['orders'] as Map<String, dynamic>?;
+    final orderStatus = order?['status'] as String?;
+    final orderNumber = order?['order_number'] ?? 'N/A';
+    final customer = order?['users']?['full_name']?.toString() ?? 'Customer';
+    final phone = order?['users']?['phone_number']?.toString() ??
+        order?['users']?['phone']?.toString() ??
+        '—';
+    final shipping =
+        assignment['shipping'] as Map<String, dynamic>?;
+    final address = _formatAddress(
+      (order?['shipping_address'] as Map<String, dynamic>?) ??
+          (shipping?['shipping_address'] as Map<String, dynamic>?),
+    );
+    final deliveryDate = _formatDate(assignment['delivery_date']);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: _getStatusColor(orderStatus).withOpacity(0.12),
+                  child: Icon(
+                    Icons.local_shipping_outlined,
+                    color: _getStatusColor(orderStatus),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Order $orderNumber',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
                         ),
+                      ),
+                      Text(
+                        customer,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusChip(orderStatus),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Divider(color: Colors.grey.shade200),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.location_on_outlined,
+                    size: 16, color: Colors.grey.shade600),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    address,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.phone_outlined,
+                    size: 16, color: Colors.grey.shade600),
+                const SizedBox(width: 4),
+                Text(
+                  phone,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Icon(Icons.calendar_today_outlined,
+                    size: 16, color: Colors.grey.shade600),
+                const SizedBox(width: 4),
+                Text(
+                  deliveryDate,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -230,12 +313,14 @@ class _DeliveryAssignmentsListScreenState extends State<DeliveryAssignmentsListS
 
   Color _getStatusColor(String? status) {
     switch (status) {
-      case 'assigned':
+      case 'ready_for_delivery':
         return Colors.blue;
-      case 'in_transit':
+      case 'out_for_delivery':
         return Colors.orange;
       case 'delivered':
         return Colors.green;
+      case 'completed':
+        return Colors.teal;
       default:
         return Colors.grey;
     }
@@ -243,16 +328,40 @@ class _DeliveryAssignmentsListScreenState extends State<DeliveryAssignmentsListS
 
   String _getStatusLabel(String? status) {
     switch (status) {
-      case 'assigned':
-        return 'Assigned';
-      case 'in_transit':
-        return 'In Transit';
+      case 'ready_for_delivery':
+        return 'Ready';
+      case 'out_for_delivery':
+        return 'Out for Delivery';
       case 'delivered':
         return 'Delivered';
+      case 'completed':
+        return 'Completed';
       default:
         return 'Unknown';
     }
   }
+
+  String _formatAddress(Map<String, dynamic>? data) {
+    if (data == null || data.isEmpty) return 'Address unavailable';
+    final parts = [
+      data['street'],
+      data['barangay'],
+      data['city'],
+      data['province'],
+      data['postal_code'],
+    ].whereType<String>().where((part) => part.trim().isNotEmpty).toList();
+    if (parts.isEmpty) return 'Address unavailable';
+    return parts.join(', ');
+  }
+
+  String _formatDate(dynamic value) {
+    if (value == null) return 'TBD';
+    try {
+      final dateTime =
+          value is DateTime ? value : DateTime.parse(value.toString());
+      return '${dateTime.year}-${dateTime.month.toString().padLeft(2, '0')}-${dateTime.day.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return value.toString();
+    }
+  }
 }
-
-

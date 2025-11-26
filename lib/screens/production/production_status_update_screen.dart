@@ -12,10 +12,9 @@ class ProductionStatusUpdateScreen extends StatefulWidget {
 class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScreen> {
   final _productionService = ProductionService();
   final List<Map<String, String>> _statusOptions = const [
-    {'value': 'pending', 'label': 'Pending'},
+    {'value': 'waiting_for_production', 'label': 'Waiting for Production'},
     {'value': 'in_production', 'label': 'In Production'},
-    {'value': 'ready_to_ship', 'label': 'Ready to Ship'},
-    {'value': 'quality_check', 'label': 'Quality Check'},
+    {'value': 'waiting_for_qc', 'label': 'Waiting for QC'},
   ];
 
   List<Map<String, dynamic>> _orders = [];
@@ -40,12 +39,7 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
 
     try {
       final orders = await _productionService.getProductionOrders(
-        allowedStatuses: const [
-          'pending',
-          'in_production',
-          'quality_check',
-          'ready_to_ship',
-        ],
+        productionStatus: _selectedStatus,
       );
       setState(() {
         _orders = orders;
@@ -55,7 +49,7 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
             orElse: () => <String, dynamic>{},
           );
           _selectedOrder = matchedOrder.isEmpty ? null : matchedOrder;
-          _selectedStatus = _selectedOrder?['production_status'] as String?;
+          _selectedStatus = _selectedOrder?['status'] as String?;
         }
       });
     } catch (e) {
@@ -81,7 +75,7 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
         orElse: () => <String, dynamic>{},
       );
       _selectedOrder = matchedOrder.isEmpty ? null : matchedOrder;
-      _selectedStatus = _selectedOrder?['production_status'] as String?;
+      _selectedStatus = _selectedOrder?['status'] as String?;
     });
   }
 
@@ -95,28 +89,15 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
     setState(() => _isUpdating = true);
 
     try {
-      final updatedOrder = await _productionService.updateProductionStatus(
-        orderId: orderId,
-        productionStatus: newStatus,
-      );
+      if (newStatus == 'in_production') {
+        await _productionService.startProduction(orderId);
+      } else if (newStatus == 'waiting_for_qc') {
+        await _productionService.markProductionDone(orderId);
+      } else {
+        throw Exception('Status can only be set via admin approval.');
+      }
 
-      setState(() {
-        if (updatedOrder != null) {
-          _selectedOrder = updatedOrder;
-        } else if (_selectedOrder != null) {
-          _selectedOrder = {..._selectedOrder!, 'production_status': newStatus};
-        }
-
-        _selectedOrderId = _normalizeOrderId(_selectedOrder?['id']) ?? _selectedOrderId;
-        _selectedStatus = newStatus;
-        _orders = _orders.map((order) {
-          if (_idsMatch(order['id'], _selectedOrderId)) {
-            return {...order, 'production_status': newStatus};
-          }
-          return order;
-        }).toList();
-      });
-
+      await _loadOrders();
       _showSnack('Status updated to ${_statusLabel(newStatus)}');
     } catch (e) {
       _showSnack('Failed to update status: $e');
@@ -133,19 +114,11 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
       _showSnack('Select a status first');
       return;
     }
+    if (status == 'waiting_for_production') {
+      _showSnack('Orders enter this state through admin approval.');
+      return;
+    }
     _updateStatus(status);
-  }
-
-  void _handlePassToQC() {
-    if (_selectedOrder == null) {
-      _showSnack('Select an order first');
-      return;
-    }
-    if (_selectedOrder?['production_status'] == 'quality_check') {
-      _showSnack('Order already in Quality Check');
-      return;
-    }
-    _updateStatus('quality_check');
   }
 
   String _statusLabel(String? value) {
@@ -159,7 +132,7 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
   String _orderLabel(Map<String, dynamic> order) {
     final orderNumber = order['order_number'] ?? 'N/A';
     final customer = order['users']?['full_name'] ?? 'Unknown';
-    final status = _statusLabel(order['production_status'] as String?);
+    final status = _statusLabel(order['status'] as String?);
     return '$orderNumber • $customer • $status';
   }
 
@@ -288,43 +261,24 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
                     },
             ),
             const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _isUpdating ? null : _handleSaveStatus,
-                    icon: _isUpdating
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                            ),
-                          )
-                        : const Icon(Icons.save_outlined),
-                    label: Text(_isUpdating ? 'Updating...' : 'Save Status'),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      backgroundColor: Colors.orange.shade600,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _isUpdating ? null : _handlePassToQC,
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: const Text('Pass to QC'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      foregroundColor: Colors.purple,
-                      side: const BorderSide(color: Colors.purple),
-                    ),
-                  ),
-                ),
-              ],
+            ElevatedButton.icon(
+              onPressed: _isUpdating ? null : _handleSaveStatus,
+              icon: _isUpdating
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Icon(Icons.save_outlined),
+              label: Text(_isUpdating ? 'Updating...' : 'Apply Status Change'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                backgroundColor: Colors.orange.shade600,
+                foregroundColor: Colors.white,
+              ),
             ),
           ],
         ),
@@ -336,7 +290,7 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
     final customer = _selectedOrder?['users']?['full_name'] ?? 'Unknown';
     final createdAt = _selectedOrder?['created_at'];
     final createdLabel = _formatDate(createdAt);
-    final statusLabel = _statusLabel(_selectedOrder?['production_status'] as String?);
+    final statusLabel = _statusLabel(_selectedOrder?['status'] as String?);
 
     return Container(
       width: double.infinity,
@@ -436,9 +390,5 @@ class _ProductionStatusUpdateScreenState extends State<ProductionStatusUpdateScr
     return id is String ? id : id.toString();
   }
 
-  bool _idsMatch(dynamic id, String? targetId) {
-    if (targetId == null) return false;
-    return _normalizeOrderId(id) == targetId;
-  }
 }
 

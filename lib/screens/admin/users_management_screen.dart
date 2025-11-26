@@ -504,7 +504,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
 
       final roleData = user['role_data'];
       if (roleData is Map) {
-        final data = Map<String, dynamic>.from(roleData as Map);
+        final data = Map<String, dynamic>.from(roleData);
         _adminNotesController.text = data['notes']?.toString() ?? '';
         _qualityCoverageController.text = data['coverage_area']?.toString() ?? '';
         _driverLicenseController.text = data['license_number']?.toString() ?? '';

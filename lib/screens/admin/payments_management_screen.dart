@@ -728,6 +728,7 @@ class PaymentDetailSheet extends StatelessWidget {
                          '';
     final isCustomDesign = payment['custom_designs'] != null;
     final currentStatus = payment['payment_status'] as String?;
+    final proofImageUrl = payment['proof_image_url'] as String?;
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
@@ -878,6 +879,50 @@ class PaymentDetailSheet extends StatelessWidget {
                     'Created At',
                     _formatDate(payment['created_at']),
                   ),
+                  if (proofImageUrl != null && proofImageUrl.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    _buildSectionTitle('Proof of Payment'),
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: () => _showFullScreenProof(context, proofImageUrl),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.grey.shade300),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: AspectRatio(
+                            aspectRatio: 4 / 3,
+                            child: Image.network(
+                              proofImageUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) => Container(
+                                color: Colors.grey.shade200,
+                                alignment: Alignment.center,
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.broken_image, size: 32, color: Colors.grey),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Unable to load proof image',
+                                      style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Tap image to view full screen',
+                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    ),
+                  ],
                   if (payment['payment_data'] != null && payment['payment_data'] is Map)
                     ...[
                       const SizedBox(height: 16),
@@ -1320,6 +1365,41 @@ class PaymentDetailSheet extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  void _showFullScreenProof(BuildContext context, String imageUrl) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: Center(
+                child: Image.network(
+                  imageUrl,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    color: Colors.black,
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.broken_image, color: Colors.white, size: 48),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 12,
+              right: 12,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

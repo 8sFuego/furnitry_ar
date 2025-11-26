@@ -1,10 +1,16 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:model_viewer_plus/model_viewer_plus.dart';
 import '../../services/admin_custom_design_service.dart';
 import '../../utils/date_time_utils.dart';
 import '../../services/customer_materials_service.dart';
 import '../../services/customer_finishes_service.dart';
 import '../../services/customer_fabrics_service.dart';
 import '../../services/customer_add_ons_service.dart';
+import '../../services/furniture_service.dart';
+import '../../services/storage_service.dart';
 
 class AdminCustomDesignDetailScreen extends StatefulWidget {
   final String designId;
@@ -24,6 +30,8 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
   final _finishesService = CustomerFinishesService();
   final _fabricsService = CustomerFabricsService();
   final _addOnsService = CustomerAddOnsService();
+  final _furnitureService = FurnitureService();
+  final _storageService = StorageService();
   
   Map<String, dynamic>? _design;
   bool _isLoading = true;
@@ -41,6 +49,9 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
   Map<String, dynamic>? _selectedFinish;
   Map<String, dynamic>? _selectedFabric;
   List<Map<String, dynamic>> _selectedAddOns = [];
+  String? _previewModelUrl;
+  bool _isPreviewResolving = false;
+  bool _isUploadingPreviewModel = false;
 
   @override
   void initState() {
@@ -68,6 +79,7 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
           _statusController.text = design['status'] ?? 'pending';
           _notesController.text = design['admin_notes'] ?? '';
           _estimatedPriceController.text = design['estimated_price']?.toString() ?? '';
+          _previewModelUrl = design['preview_model_url'] as String?;
         });
         
         // Load selected materials, finishes, fabrics, add-ons details
@@ -85,7 +97,10 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
   }
 
   Future<void> _loadSelectedOptionsDetails(Map<String, dynamic>? specs) async {
-    if (specs == null) return;
+    if (specs == null) {
+      await _resolvePreviewModel(null);
+      return;
+    }
 
     try {
       // Load material
@@ -128,9 +143,166 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
         }
       }
 
-      setState(() {});
+      if (mounted) {
+        setState(() {});
+      }
+      await _resolvePreviewModel(specs);
     } catch (e) {
       // Silently fail, details will just not show
+    }
+  }
+
+  Future<void> _resolvePreviewModel(Map<String, dynamic>? specs) async {
+    if (_previewModelUrl != null) {
+      if (mounted) {
+        setState(() => _isPreviewResolving = false);
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() => _isPreviewResolving = true);
+
+    try {
+      String? modelUrl = _extract3DModelUrlFromFiles(_design?['design_files'] as List?);
+
+      if (modelUrl == null && specs != null) {
+        final materialId = specs['material_id'] as String?;
+        final finishId = specs['finish_id'] as String?;
+        final fabricId = specs['fabric_id'] as String?;
+
+        if (materialId != null || finishId != null || fabricId != null) {
+          final variant = await _furnitureService.findFurnitureVariant(
+            materialId: materialId,
+            finishId: finishId,
+            fabricId: fabricId,
+          );
+          modelUrl = variant?['ar_model_url'] as String?;
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _previewModelUrl = modelUrl ?? _previewModelUrl;
+        _isPreviewResolving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _previewModelUrl = null;
+        _isPreviewResolving = false;
+      });
+    }
+  }
+
+  String? _extract3DModelUrlFromFiles(List? files) {
+    if (files == null) return null;
+    for (final file in files) {
+      final url = _normalizeFileUrl(file);
+      if (_is3DModelUrl(url)) {
+        return url;
+      }
+    }
+    return null;
+  }
+
+  String? _normalizeFileUrl(dynamic file) {
+    if (file == null) return null;
+    if (file is String) return file;
+    if (file is Map<String, dynamic>) {
+      return file['url']?.toString() ??
+          file['path']?.toString() ??
+          file['file_url']?.toString();
+    }
+    return null;
+  }
+
+  bool _is3DModelUrl(String? url) {
+    if (url == null) return false;
+    final lower = url.toLowerCase();
+    return lower.endsWith('.glb') || lower.endsWith('.gltf');
+  }
+
+  Future<void> _pickAndUploadPreviewModel() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['glb', 'gltf'],
+        allowMultiple: false,
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      setState(() => _isUploadingPreviewModel = true);
+      final file = result.files.single;
+      String uploadedUrl;
+
+      if (kIsWeb && file.bytes != null) {
+        uploadedUrl = await _storageService.uploadCustomDesignModelBytes(
+          bytes: file.bytes!,
+          designId: widget.designId,
+          fileName: file.name,
+        );
+      } else if (file.path != null) {
+        uploadedUrl = await _storageService.uploadCustomDesignModel(
+          modelFile: File(file.path!),
+          designId: widget.designId,
+          fileName: file.name,
+        );
+      } else {
+        throw Exception('Unable to read selected model file.');
+      }
+
+      await _adminCustomDesignService.updatePreviewModel(
+        designId: widget.designId,
+        previewModelUrl: uploadedUrl,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _previewModelUrl = uploadedUrl;
+        _isUploadingPreviewModel = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('3D preview updated successfully'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isUploadingPreviewModel = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error uploading model: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _removePreviewModel() async {
+    try {
+      await _adminCustomDesignService.updateCustomDesign(widget.designId, {
+        'preview_model_url': null,
+      });
+      if (!mounted) return;
+      setState(() {
+        _previewModelUrl = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('3D preview removed'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error removing model: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -506,6 +678,82 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
                         ),
                         const Divider(),
                       ],
+
+                      if (_isPreviewResolving) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              'Loading 3D preview...',
+                              style: TextStyle(color: Colors.grey.shade600),
+                            ),
+                          ],
+                        ),
+                      ] else if (_previewModelUrl != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          '3D Preview',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        AspectRatio(
+                          aspectRatio: 1,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade200),
+                                color: Colors.white,
+                              ),
+                              child: ModelViewer(
+                                src: _previewModelUrl!,
+                                autoRotate: true,
+                                cameraControls: true,
+                                backgroundColor: Colors.white,
+                                ar: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Divider(),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _isUploadingPreviewModel ? null : _pickAndUploadPreviewModel,
+                            icon: _isUploadingPreviewModel
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  )
+                                : const Icon(Icons.model_training),
+                            label: Text(_previewModelUrl == null ? 'Upload 3D Preview' : 'Replace 3D Preview'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.brown.shade700,
+                              foregroundColor: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          if (_previewModelUrl != null)
+                            TextButton(
+                              onPressed: _isUploadingPreviewModel ? null : _removePreviewModel,
+                              style: TextButton.styleFrom(foregroundColor: Colors.red),
+                              child: const Text('Remove Preview'),
+                            ),
+                        ],
+                      ),
 
                       // Additional Notes
                       if (specs['notes'] != null && specs['notes'].toString().isNotEmpty) ...[

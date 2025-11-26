@@ -47,6 +47,17 @@ class StorageService {
     );
   }
 
+  Future<String> uploadDeliveryProof({
+    required File imageFile,
+    required String orderId,
+  }) async {
+    return uploadImage(
+      imageFile: imageFile,
+      bucketName: 'delivery-proofs',
+      folder: 'orders/$orderId',
+    );
+  }
+
   // Upload material image
   Future<String> uploadMaterialImage(File imageFile) async {
     return uploadImage(
@@ -270,6 +281,60 @@ class StorageService {
       final publicUrl = _supabase.storage.from('furniture').getPublicUrl(filePath);
 
       return publicUrl;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Upload custom design model (file)
+  Future<String> uploadCustomDesignModel({
+    required File modelFile,
+    required String designId,
+    String? fileName,
+  }) async {
+    final normalizedFileName = fileName ?? '${DateTime.now().millisecondsSinceEpoch}_model.glb';
+    final filePath = 'designs/$designId/$normalizedFileName';
+    final fileBytes = await modelFile.readAsBytes();
+    return _uploadCustomDesignModelBytes(bytes: fileBytes, filePath: filePath);
+  }
+
+  // Upload custom design model from bytes (web)
+  Future<String> uploadCustomDesignModelBytes({
+    required Uint8List bytes,
+    required String designId,
+    String? fileName,
+  }) async {
+    final normalizedFileName = fileName ?? '${DateTime.now().millisecondsSinceEpoch}_model.glb';
+    final filePath = 'designs/$designId/$normalizedFileName';
+    return _uploadCustomDesignModelBytes(bytes: bytes, filePath: filePath);
+  }
+
+  Future<String> _uploadCustomDesignModelBytes({
+    required Uint8List bytes,
+    required String filePath,
+  }) async {
+    try {
+      // Determine content type from extension
+      final extension = path.extension(filePath).toLowerCase();
+      String contentType;
+      if (extension == '.glb') {
+        contentType = 'model/gltf-binary';
+      } else if (extension == '.gltf') {
+        contentType = 'model/gltf+json';
+      } else {
+        contentType = 'application/octet-stream';
+      }
+
+      await _supabase.storage.from('custom-design-models').uploadBinary(
+            filePath,
+            bytes,
+            fileOptions: FileOptions(
+              contentType: contentType,
+              upsert: true,
+            ),
+          );
+
+      return _supabase.storage.from('custom-design-models').getPublicUrl(filePath);
     } catch (e) {
       rethrow;
     }

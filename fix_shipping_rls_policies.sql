@@ -1,78 +1,217 @@
 -- ============================================================================
--- Fix Shipping Table RLS Policies
--- This migration adds INSERT, UPDATE, and DELETE policies for admins
--- on the shipping table to allow the trigger to create shipping records
--- Uses unified users table with role column instead of separate admins table
+-- Shipping RLS rewrite (admins, customers, QC, drivers)
 -- ============================================================================
 
--- Drop existing policies if they exist (to avoid conflicts)
-DROP POLICY IF EXISTS "Admins can insert shipping" ON public.shipping;
-DROP POLICY IF EXISTS "Admins can update shipping" ON public.shipping;
-DROP POLICY IF EXISTS "Admins can delete shipping" ON public.shipping;
+-- Remove all existing policies so we can recreate them deterministically
+DO $$
+DECLARE policy_record RECORD;
+BEGIN
+    FOR policy_record IN
+        SELECT policyname FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'shipping'
+    LOOP
+        EXECUTE format('DROP POLICY IF EXISTS "%s" ON public.shipping', policy_record.policyname);
+    END LOOP;
+END $$;
 
--- Allow admins to insert shipping records (needed for the trigger)
-CREATE POLICY "Admins can insert shipping"
-    ON public.shipping FOR INSERT
-    WITH CHECK (
-        EXISTS (
-            SELECT 1 FROM public.users
-            WHERE id = auth.uid()
-            AND role IN ('admin', 'super_admin')
-        )
-    );
+ALTER TABLE public.shipping ENABLE ROW LEVEL SECURITY;
 
--- Allow admins to update shipping records
-CREATE POLICY "Admins can update shipping"
-    ON public.shipping FOR UPDATE
+-- ============================================================================
+-- Admins / Super Admins : full control
+-- ============================================================================
+
+CREATE POLICY "Shipping: admins full access"
+    ON public.shipping
+    FOR ALL
     USING (
         EXISTS (
             SELECT 1 FROM public.users
             WHERE id = auth.uid()
-            AND role IN ('admin', 'super_admin')
+              AND role IN ('admin', 'super_admin')
         )
     )
     WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.users
             WHERE id = auth.uid()
-            AND role IN ('admin', 'super_admin')
+              AND role IN ('admin', 'super_admin')
         )
     );
 
--- Allow admins to delete shipping records
-CREATE POLICY "Admins can delete shipping"
-    ON public.shipping FOR DELETE
+-- ============================================================================
+-- Customers : read / insert their own shipping records
+-- ============================================================================
+
+CREATE POLICY "Shipping: customers can view own"
+    ON public.shipping
+    FOR SELECT
     USING (
         EXISTS (
-            SELECT 1 FROM public.users
-            WHERE id = auth.uid()
-            AND role IN ('admin', 'super_admin')
+            SELECT 1
+            FROM public.orders
+            WHERE orders.id = shipping.order_id
+              AND orders.customer_id = auth.uid()
         )
     );
 
--- Also update the existing SELECT policy to use users table instead of admins table
--- Drop the old policy first
-DROP POLICY IF EXISTS "Admins and drivers can view shipping" ON public.shipping;
+CREATE POLICY "Shipping: customers can insert own"
+    ON public.shipping
+    FOR INSERT
+    WITH CHECK (
+        EXISTS (
+            SELECT 1
+            FROM public.orders
+            WHERE orders.id = shipping.order_id
+              AND orders.customer_id = auth.uid()
+        )
+    );
 
--- Recreate with users table
-CREATE POLICY "Admins and drivers can view shipping"
-    ON public.shipping FOR SELECT
+-- ============================================================================
+-- Quality Control team : manage shipments while packaging
+-- ============================================================================
+
+CREATE POLICY "Shipping: QC team can view"
+    ON public.shipping
+    FOR SELECT
+    USING (
+        (
+            EXISTS (
+                SELECT 1 FROM public.users
+                WHERE id = auth.uid()
+                  AND role IN ('quality_controller', 'admin', 'super_admin')
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.quality_checks qc
+                WHERE qc.order_id = shipping.order_id
+                  AND qc.quality_controller_id = auth.uid()
+            )
+        )
+        AND EXISTS (
+            SELECT 1 FROM public.orders
+            WHERE orders.id = shipping.order_id
+              AND orders.status IN ('waiting_for_qc', 'ready_for_delivery')
+        )
+    );
+
+CREATE POLICY "Shipping: QC team can insert"
+    ON public.shipping
+    FOR INSERT
+    WITH CHECK (
+        (
+            EXISTS (
+                SELECT 1 FROM public.users
+                WHERE id = auth.uid()
+                  AND role IN ('quality_controller', 'admin', 'super_admin')
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.quality_checks qc
+                WHERE qc.order_id = shipping.order_id
+                  AND qc.quality_controller_id = auth.uid()
+            )
+        )
+        AND EXISTS (
+            SELECT 1 FROM public.orders
+            WHERE orders.id = shipping.order_id
+              AND orders.status IN ('waiting_for_qc', 'ready_for_delivery')
+        )
+    );
+
+CREATE POLICY "Shipping: QC team can update"
+    ON public.shipping
+    FOR UPDATE
+    USING (
+        (
+            EXISTS (
+                SELECT 1 FROM public.users
+                WHERE id = auth.uid()
+                  AND role IN ('quality_controller', 'admin', 'super_admin')
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.quality_checks qc
+                WHERE qc.order_id = shipping.order_id
+                  AND qc.quality_controller_id = auth.uid()
+            )
+        )
+        AND EXISTS (
+            SELECT 1 FROM public.orders
+            WHERE orders.id = shipping.order_id
+              AND orders.status IN ('waiting_for_qc', 'ready_for_delivery')
+        )
+    )
+    WITH CHECK (
+        (
+            EXISTS (
+                SELECT 1 FROM public.users
+                WHERE id = auth.uid()
+                  AND role IN ('quality_controller', 'admin', 'super_admin')
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.quality_checks qc
+                WHERE qc.order_id = shipping.order_id
+                  AND qc.quality_controller_id = auth.uid()
+            )
+        )
+        AND shipping.status IN ('pending', 'preparing', 'ready_for_delivery')
+    );
+
+-- ============================================================================
+-- Delivery drivers : read / update shipments assigned to them
+-- ============================================================================
+
+CREATE POLICY "Shipping: drivers can view assigned"
+    ON public.shipping
+    FOR SELECT
     USING (
         EXISTS (
-            SELECT 1 FROM public.users
-            WHERE id = auth.uid()
-            AND role IN ('admin', 'super_admin')
+            SELECT 1
+            FROM public.delivery_assignments da
+            WHERE da.shipping_id = shipping.id
+              AND da.driver_id = auth.uid()
         )
         OR EXISTS (
-            SELECT 1 FROM public.delivery_assignments da
-            JOIN public.users u ON u.id = da.driver_id
-            WHERE da.shipping_id = shipping.id
-            AND u.id = auth.uid()
-            AND u.role = 'delivery_driver'
+            SELECT 1 FROM public.users
+            WHERE id = auth.uid()
+              AND role = 'delivery_driver'
+              AND shipping.status IN ('ready_for_delivery', 'out_for_delivery', 'delivered')
         )
+    );
+
+CREATE POLICY "Shipping: drivers can update assigned"
+    ON public.shipping
+    FOR UPDATE
+    USING (
+        EXISTS (
+            SELECT 1
+            FROM public.delivery_assignments da
+            WHERE da.shipping_id = shipping.id
+              AND da.driver_id = auth.uid()
+        )
+        OR EXISTS (
+            SELECT 1 FROM public.users
+            WHERE id = auth.uid()
+              AND role = 'delivery_driver'
+              AND shipping.status IN ('ready_for_delivery', 'out_for_delivery')
+        )
+    )
+    WITH CHECK (
+        EXISTS (
+            SELECT 1
+            FROM public.delivery_assignments da
+            WHERE da.shipping_id = shipping.id
+              AND da.driver_id = auth.uid()
+        )
+        OR EXISTS (
+            SELECT 1 FROM public.users
+            WHERE id = auth.uid()
+              AND role = 'delivery_driver'
+        )
+        AND shipping.status IN ('ready_for_delivery', 'out_for_delivery', 'delivered')
     );
 
 -- ============================================================================
 -- END OF MIGRATION
 -- ============================================================================
-

@@ -122,6 +122,7 @@ class AdminShippingService {
     required String driverId,
     DateTime? deliveryDate,
     String? deliveryTimeSlot,
+    String? deliveryNotes,
   }) async {
     try {
       // Check if assignment already exists
@@ -140,6 +141,7 @@ class AdminShippingService {
               'driver_id': driverId,
               'delivery_date': deliveryDate?.toIso8601String(),
               'delivery_time_slot': deliveryTimeSlot,
+              'delivery_notes': deliveryNotes,
               'updated_at': DateTime.now().toIso8601String(),
             })
             .eq('id', existing['id'])
@@ -155,6 +157,7 @@ class AdminShippingService {
               'driver_id': driverId,
               'delivery_date': deliveryDate?.toIso8601String(),
               'delivery_time_slot': deliveryTimeSlot,
+              'delivery_notes': deliveryNotes,
               'status': 'assigned',
             })
             .select()
@@ -203,6 +206,40 @@ class AdminShippingService {
       return stats;
     } catch (e) {
       throw Exception('Failed to fetch shipping stats: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> getShippingByOrderId(String orderId) async {
+    try {
+      final shipping = await _supabase
+          .from('shipping')
+          .select('''
+            *,
+            delivery_assignments (*)
+          ''')
+          .eq('order_id', orderId)
+          .maybeSingle();
+
+      return shipping;
+    } catch (e) {
+      throw Exception('Failed to fetch shipping record: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> getDeliveryAssignmentByOrderId(
+      String orderId) async {
+    try {
+      final assignment = await _supabase
+          .from('delivery_assignments')
+          .select('''
+            *,
+            users!delivery_assignments_driver_id_fkey(full_name, email, phone_number)
+          ''')
+          .eq('order_id', orderId)
+          .maybeSingle();
+      return assignment;
+    } catch (e) {
+      throw Exception('Failed to fetch delivery assignment: $e');
     }
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
@@ -19,6 +20,7 @@ class _MaterialsManagementScreenState extends State<MaterialsManagementScreen> {
   List<Map<String, dynamic>> _materials = [];
   bool _isLoading = true;
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String? _selectedType;
   bool? _selectedActiveFilter;
 
@@ -39,6 +41,7 @@ class _MaterialsManagementScreenState extends State<MaterialsManagementScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchDebounce?.cancel();
     super.dispose();
   }
 
@@ -62,6 +65,13 @@ class _MaterialsManagementScreenState extends State<MaterialsManagementScreen> {
         );
       }
     }
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 400), () {
+      _loadData();
+    });
   }
 
   Future<void> _showAddEditDialog({Map<String, dynamic>? material}) async {
@@ -547,15 +557,31 @@ class _MaterialsManagementScreenState extends State<MaterialsManagementScreen> {
                         width: 300,
                         child: TextField(
                           controller: _searchController,
+                          textInputAction: TextInputAction.search,
                           decoration: InputDecoration(
                             hintText: 'Search materials...',
                             prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _searchController.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    icon: const Icon(Icons.close),
+                                    onPressed: () {
+                                      setState(() {
+                                        _searchController.clear();
+                                      });
+                                      _loadData();
+                                    },
+                                  ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
                             ),
                             filled: true,
                             fillColor: Colors.grey.shade50,
                           ),
+                          onChanged: (value) {
+                            setState(() {});
+                            _onSearchChanged(value);
+                          },
                           onSubmitted: (_) => _loadData(),
                         ),
                       ),

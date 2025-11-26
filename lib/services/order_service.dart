@@ -16,6 +16,8 @@ class OrderService {
     String? deliveryMethod,
     String? notes,
     List<String>? selectedCartItemIds,
+    bool requiresCustomization = false,
+    String? customizationNotes,
   }) async {
     if (currentUserId == null) {
       throw Exception('User not authenticated');
@@ -53,6 +55,42 @@ class OrderService {
             : 'Cart is empty');
       }
 
+      // Determine production requirements and total
+      bool requiresProduction = requiresCustomization;
+      final List<Map<String, dynamic>> stockDeductionQueue = [];
+      final List<Map<String, dynamic>> preparedItems = [];
+
+      for (final cartItem in cartItems) {
+        final furniture = cartItem['furniture'] as Map<String, dynamic>;
+        final furnitureId = furniture['id'] as String;
+        final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
+        final quantity = (cartItem['quantity'] as int?) ?? 1;
+        final currentStock = (furniture['stock_quantity'] as num?)?.toInt() ?? 0;
+        final hasStock = currentStock >= quantity && quantity > 0;
+        final fulfilledFromStock = hasStock && !requiresCustomization;
+
+        if (!hasStock) {
+          requiresProduction = true;
+        }
+
+        if (fulfilledFromStock) {
+          stockDeductionQueue.add({
+            'furniture_id': furnitureId,
+            'quantity': quantity,
+            'current_stock': currentStock,
+          });
+        } else {
+          requiresProduction = true;
+        }
+
+        preparedItems.add({
+          'furniture_id': furnitureId,
+          'furniture_name': furniture['name'] ?? 'Unknown',
+          'price': price,
+          'quantity': quantity,
+        });
+      }
+
       // Calculate totals
       final totalAmount = subtotal + tax + shippingCost;
 
@@ -69,7 +107,7 @@ class OrderService {
           .from('orders')
           .insert({
             'customer_id': currentUserId!,
-            'status': 'pending',
+            'status': 'pending_admin_approval',
             'subtotal': subtotal,
             'tax': tax,
             'shipping_cost': shippingCost,
@@ -78,41 +116,39 @@ class OrderService {
             'billing_address': billingAddress ?? shippingAddress,
             'payment_status': 'pending',
             'notes': notes,
+            'requires_customization': requiresCustomization,
+            'customization_notes': customizationNotes,
+            'requires_production': requiresProduction,
+            'stock_deducted': !requiresProduction,
+            'production_status': requiresProduction ? 'pending' : 'not_required',
           })
           .select()
           .single();
 
       final orderId = orderResponse['id'] as String;
 
-      // Create order items (stock deduction happens after payment submission)
+      // Create order items and queue stock deductions
       final orderItems = [];
-      for (var cartItem in cartItems) {
-        final furniture = cartItem['furniture'] as Map<String, dynamic>;
-        final furnitureId = furniture['id'] as String;
-        final price = (furniture['price'] as num?)?.toDouble() ?? 0.0;
-        final quantity = cartItem['quantity'] as int? ?? 1;
-        final currentStock = (furniture['stock_quantity'] as num?)?.toInt() ?? 0;
-
-        // Check if sufficient stock is available
-        if (currentStock < quantity) {
-          throw Exception('Insufficient stock for ${furniture['name']}. Available: $currentStock, Requested: $quantity');
-        }
-
-        // Create order item
+      for (final prepared in preparedItems) {
         final orderItem = await _supabase
-          .from('order_items')
-          .insert({
-            'order_id': orderId,
-            'furniture_id': furnitureId,
-            'furniture_name': furniture['name'] ?? 'Unknown',
-            'furniture_price': price,
-            'quantity': quantity,
-            'subtotal': price * quantity,
-          })
-          .select()
-          .single();
+            .from('order_items')
+            .insert({
+              'order_id': orderId,
+              'furniture_id': prepared['furniture_id'],
+              'furniture_name': prepared['furniture_name'],
+              'furniture_price': prepared['price'],
+              'quantity': prepared['quantity'],
+              'subtotal':
+                  (prepared['price'] as double) * (prepared['quantity'] as int),
+            })
+            .select()
+            .single();
 
         orderItems.add(orderItem);
+      }
+
+      if (!requiresProduction) {
+        await _deductImmediateStock(stockDeductionQueue);
       }
 
       // Remove only selected items from cart after order creation
@@ -126,9 +162,58 @@ class OrderService {
           .eq('id', orderId)
           .single();
 
+      await _createInitialShippingRecord(
+        orderId: orderId,
+        shippingAddress: shippingAddressWithMethod,
+        shippingCost: shippingCost,
+      );
+
       return order;
     } catch (e) {
       rethrow;
+    }
+  }
+
+  Future<void> _createInitialShippingRecord({
+    required String orderId,
+    required Map<String, dynamic> shippingAddress,
+    required double shippingCost,
+  }) async {
+    final shippingMethod =
+        shippingAddress['delivery_method']?.toString() ?? 'standard';
+    try {
+      await _supabase.from('shipping').insert({
+        'order_id': orderId,
+        'shipping_method': shippingMethod,
+        'shipping_address': shippingAddress,
+        'shipping_cost': shippingCost,
+        'status': 'pending',
+      });
+    } catch (e) {
+      // Ignore unique violations in case the shipping record already exists
+      final message = e.toString();
+      if (!message.contains('duplicate') && !message.contains('Duplicate')) {
+        rethrow;
+      }
+    }
+  }
+
+  Future<void> _deductImmediateStock(
+    List<Map<String, dynamic>> items,
+  ) async {
+    if (items.isEmpty) return;
+    for (final item in items) {
+      final furnitureId = item['furniture_id'] as String;
+      final quantity = item['quantity'] as int;
+      final currentStock = item['current_stock'] as int;
+      final newStock = currentStock - quantity;
+      await _supabase
+          .from('furniture')
+          .update({
+            'stock_quantity': newStock < 0 ? 0 : newStock,
+            'updated_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', furnitureId);
     }
   }
 
@@ -137,6 +222,13 @@ class OrderService {
     print('[OrderService] _deductStockForOrder -> calling RPC for order $orderId');
     try {
       await _supabase.rpc('deduct_furniture_stock', params: {'p_order_id': orderId});
+      await _supabase
+          .from('orders')
+          .update({
+            'stock_deducted': true,
+            'updated_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', orderId);
       // ignore: avoid_print
       print('[OrderService] _deductStockForOrder -> RPC completed for order $orderId');
     } catch (e) {
@@ -167,12 +259,13 @@ class OrderService {
     try {
       final orderRecord = await _supabase
           .from('orders')
-          .select('payment_status, total_amount')
+          .select('payment_status, total_amount, stock_deducted, requires_production')
           .eq('id', orderId)
           .single();
 
       final previousPaymentStatus = orderRecord['payment_status'] as String? ?? 'pending';
       final orderTotalAmount = (orderRecord['total_amount'] as num?)?.toDouble();
+      final stockAlreadyDeducted = orderRecord['stock_deducted'] == true;
 
       // ignore: avoid_print
       print('[OrderService] createPayment -> orderId: $orderId | previousStatus: $previousPaymentStatus | amount: $amount');
@@ -182,7 +275,9 @@ class OrderService {
           ? 'submitted' 
           : 'pending';
 
-      final shouldDeductStock = paymentStatus == 'submitted' && previousPaymentStatus == 'pending';
+      final shouldDeductStock = paymentStatus == 'submitted' &&
+          previousPaymentStatus == 'pending' &&
+          !stockAlreadyDeducted;
 
       if (shouldDeductStock) {
         // ignore: avoid_print
@@ -309,13 +404,15 @@ class OrderService {
 
       final orderRecord = await _supabase
           .from('orders')
-          .select('payment_status')
+          .select('payment_status, stock_deducted')
           .eq('id', orderId)
           .single();
 
       final currentOrderPaymentStatus = orderRecord['payment_status'] as String? ?? 'pending';
+      final stockAlreadyDeducted = orderRecord['stock_deducted'] == true;
       final shouldDeductStock = (status == 'submitted' || status == 'completed') &&
-          currentOrderPaymentStatus == 'pending';
+          currentOrderPaymentStatus == 'pending' &&
+          !stockAlreadyDeducted;
 
       if (shouldDeductStock) {
         // ignore: avoid_print

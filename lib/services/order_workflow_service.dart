@@ -18,6 +18,15 @@ class OrderWorkflowService {
   Future<void> syncOrderPipeline(String orderId) async {
     if (orderId.isEmpty) return;
 
+    final orderRecord = await _supabase
+        .from('orders')
+        .select('requires_customization')
+        .eq('id', orderId)
+        .maybeSingle();
+
+    final orderRequiresCustomization =
+        orderRecord?['requires_customization'] == true;
+
     final orderItems = List<Map<String, dynamic>>.from(
       await _supabase
           .from('order_items')
@@ -56,17 +65,21 @@ class OrderWorkflowService {
       final furniture = item['furniture'] as Map<String, dynamic>?;
       final currentStock = (furniture?['stock_quantity'] as num?)?.toInt() ?? 0;
       final hasStock = currentStock >= quantity && quantity > 0;
-      final nextStatus = hasStock ? 'quality_check' : 'pending';
-      final priority = hasStock ? 'normal' : 'high';
+      final shouldSkipProduction = hasStock && !orderRequiresCustomization;
+      final nextStatus = shouldSkipProduction ? 'quality_check' : 'pending';
+      final priority = shouldSkipProduction ? 'normal' : 'high';
+      final productionNotes = shouldSkipProduction
+          ? 'Ready stock detected. Routed directly to quality control.'
+          : orderRequiresCustomization
+              ? 'Customer requested customization. Requires production.'
+              : 'Insufficient stock. Requires production.';
 
       final payload = {
         'order_id': orderId,
         'order_item_id': itemId,
         'status': nextStatus,
         'priority': priority,
-        'production_notes': hasStock
-            ? 'Ready stock detected. Routed directly to quality control.'
-            : 'Insufficient stock. Requires production.',
+        'production_notes': productionNotes,
       };
 
       final existing = productionByItemId[itemId];
@@ -83,7 +96,7 @@ class OrderWorkflowService {
             .eq('id', existing['id']);
       }
 
-      if (hasStock) {
+      if (shouldSkipProduction) {
         await _ensureQualityCheckRecord(orderId: orderId, orderItemId: itemId);
       }
     }

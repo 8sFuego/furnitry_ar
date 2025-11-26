@@ -244,6 +244,13 @@ class AdminCustomDesignService {
     }
   }
 
+  Future<void> updatePreviewModel({
+    required String designId,
+    required String previewModelUrl,
+  }) async {
+    await updateCustomDesign(designId, {'preview_model_url': previewModelUrl});
+  }
+
   // Get custom design statistics
   Future<Map<String, dynamic>> getCustomDesignStats() async {
     try {
