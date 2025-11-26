@@ -3,6 +3,8 @@ import '../../services/admin_user_service.dart';
 import '../../services/admin_service.dart';
 import '../../services/user_service.dart';
 
+enum _UserMenuAction { edit, toggleStatus }
+
 class UsersManagementScreen extends StatefulWidget {
   const UsersManagementScreen({super.key});
 
@@ -345,9 +347,20 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
             ),
           ],
         ),
-        trailing: PopupMenuButton(
+        trailing: PopupMenuButton<_UserMenuAction>(
+          onSelected: (action) {
+            switch (action) {
+              case _UserMenuAction.edit:
+                _showEditUserDialog(user);
+                break;
+              case _UserMenuAction.toggleStatus:
+                _toggleUserStatus(user['id'], isActive);
+                break;
+            }
+          },
           itemBuilder: (context) => [
             PopupMenuItem(
+              value: _UserMenuAction.edit,
               child: Row(
                 children: [
                   Icon(Icons.edit, size: 20, color: Colors.grey.shade700),
@@ -357,6 +370,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
               ),
             ),
             PopupMenuItem(
+              value: _UserMenuAction.toggleStatus,
               child: Row(
                 children: [
                   Icon(
@@ -368,7 +382,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                   Text(isActive ? 'Deactivate' : 'Activate'),
                 ],
               ),
-              onTap: () => _toggleUserStatus(user['id'], isActive),
             ),
           ],
         ),
@@ -398,18 +411,34 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     showDialog(
       context: context,
       builder: (context) => _CreateUserDialog(
-        onUserCreated: () {
-          _loadData();
-        },
+        onUserSaved: _loadData,
       ),
     );
   }
+
+  void _showEditUserDialog(Map<String, dynamic> user) {
+    showDialog(
+      context: context,
+      builder: (context) => _CreateUserDialog(
+        isEdit: true,
+        existingUser: user,
+        onUserSaved: _loadData,
+      ),
+    );
+  }
+
 }
 
 class _CreateUserDialog extends StatefulWidget {
-  final VoidCallback onUserCreated;
+  final VoidCallback onUserSaved;
+  final bool isEdit;
+  final Map<String, dynamic>? existingUser;
 
-  const _CreateUserDialog({required this.onUserCreated});
+  const _CreateUserDialog({
+    required this.onUserSaved,
+    this.isEdit = false,
+    this.existingUser,
+  });
 
   @override
   State<_CreateUserDialog> createState() => _CreateUserDialogState();
@@ -418,15 +447,83 @@ class _CreateUserDialog extends StatefulWidget {
 class _CreateUserDialogState extends State<_CreateUserDialog> {
   final _formKey = GlobalKey<FormState>();
   final _adminService = AdminService();
+  final _adminUserService = AdminUserService();
   final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _departmentController = TextEditingController();
+  final _specializationController = TextEditingController();
+  final _supervisorIdController = TextEditingController();
+  final _adminNotesController = TextEditingController();
+  final _qualityCoverageController = TextEditingController();
+  final _driverLicenseController = TextEditingController();
+  final _driverVehicleTypeController = TextEditingController();
+  final _driverPlateNumberController = TextEditingController();
+  final _customerNotesController = TextEditingController();
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   String _selectedRole = 'admin';
+  String _selectedProductionRole = 'general';
+  bool _activateEmail = true;
+  bool _isActive = true;
+
+  static const List<Map<String, String>> _productionRoles = [
+    {'value': 'head_carpenter', 'label': 'Head Carpenter'},
+    {'value': 'carpenter', 'label': 'Carpenter'},
+    {'value': 'carver', 'label': 'Carver'},
+    {'value': 'head_polisher', 'label': 'Head Polisher'},
+    {'value': 'polisher', 'label': 'Polisher'},
+    {'value': 'sander', 'label': 'Sander'},
+    {'value': 'general', 'label': 'General Team Member'},
+  ];
+
+  final _emailRegex = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+  final _phoneRegex = RegExp(r'^(?:09|\+639)\d{9}$');
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeForm();
+  }
+
+  void _initializeForm() {
+    if (widget.isEdit && widget.existingUser != null) {
+      final user = widget.existingUser!;
+      _fullNameController.text = user['full_name'] ?? '';
+      _emailController.text = user['email'] ?? '';
+      _phoneController.text = user['phone_number'] ?? '';
+      _selectedRole = user['role'] as String? ?? 'admin';
+      _selectedProductionRole = user['production_role'] as String? ?? 'general';
+      _departmentController.text = user['department'] ?? '';
+      _specializationController.text = user['specialization'] ?? '';
+      _supervisorIdController.text = user['supervisor_id'] ?? '';
+      _isActive = user['is_active'] as bool? ?? true;
+
+      final roleData = user['role_data'];
+      if (roleData is Map) {
+        final data = Map<String, dynamic>.from(roleData as Map);
+        _adminNotesController.text = data['notes']?.toString() ?? '';
+        _qualityCoverageController.text = data['coverage_area']?.toString() ?? '';
+        _driverLicenseController.text = data['license_number']?.toString() ?? '';
+        _driverVehicleTypeController.text = data['vehicle_type']?.toString() ?? '';
+        _driverPlateNumberController.text = data['plate_number']?.toString() ?? '';
+        if (_selectedRole == 'customer') {
+          _customerNotesController.text = data['notes']?.toString() ?? '';
+        }
+        if (_selectedRole == 'production_team') {
+          final roleValue = data['production_role']?.toString();
+          if (roleValue != null && roleValue.isNotEmpty) {
+            _selectedProductionRole = roleValue;
+          }
+        }
+      }
+    } else {
+      _activateEmail = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -435,11 +532,29 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
     _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _departmentController.dispose();
+    _specializationController.dispose();
+    _supervisorIdController.dispose();
+    _adminNotesController.dispose();
+    _qualityCoverageController.dispose();
+    _driverLicenseController.dispose();
+    _driverVehicleTypeController.dispose();
+    _driverPlateNumberController.dispose();
+    _customerNotesController.dispose();
     super.dispose();
   }
 
+  void _handleSubmit() {
+    if (widget.isEdit) {
+      _handleUpdateUser();
+    } else {
+      _handleCreateUser();
+    }
+  }
+
   Future<void> _handleCreateUser() async {
-    if (!_formKey.currentState!.validate()) {
+    final isValid = _formKey.currentState?.validate() ?? false;
+    if (!isValid) {
       return;
     }
 
@@ -448,25 +563,40 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
     });
 
     try {
+      final normalizedPhone = _normalizePhilippinePhone(_phoneController.text.trim());
+      final department = _needsDepartment ? _trimmedValue(_departmentController) : null;
+      final specialization = _needsSpecialization ? _trimmedValue(_specializationController) : null;
+      final supervisorId = _needsSupervisorId ? _trimmedValue(_supervisorIdController) : null;
+      final productionRole = _needsProductionRole ? _selectedProductionRole : null;
+      final roleData = _buildRoleData();
+
       await _adminService.register(
         email: _emailController.text.trim(),
         password: _passwordController.text,
         fullName: _fullNameController.text.trim(),
-        phoneNumber: _phoneController.text.trim().isEmpty
-            ? null
-            : _phoneController.text.trim(),
+        phoneNumber: normalizedPhone,
         role: _selectedRole,
+        isActive: _activateEmail,
+        department: department,
+        specialization: specialization,
+        productionRole: productionRole,
+        supervisorId: supervisorId,
+        roleData: roleData.isEmpty ? null : roleData,
       );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('User created successfully!'),
+          SnackBar(
+            content: Text(
+              _activateEmail
+                  ? 'User created and activated successfully!'
+                  : 'User created successfully. Activation is pending.',
+            ),
             backgroundColor: Colors.green,
             behavior: SnackBarBehavior.floating,
           ),
         );
-        widget.onUserCreated();
+        widget.onUserSaved();
         Navigator.of(context).pop();
       }
     } catch (e) {
@@ -488,6 +618,69 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
     }
   }
 
+  Future<void> _handleUpdateUser() async {
+    final isValid = _formKey.currentState?.validate() ?? false;
+    if (!isValid || widget.existingUser == null) {
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final userId = widget.existingUser!['id'] as String;
+      final normalizedPhone = _normalizePhilippinePhone(_phoneController.text.trim());
+      final department = _needsDepartment ? _trimmedValue(_departmentController) : null;
+      final specialization = _needsSpecialization ? _trimmedValue(_specializationController) : null;
+      final supervisorId = _needsSupervisorId ? _trimmedValue(_supervisorIdController) : null;
+      final roleData = _buildRoleData();
+
+      final updates = <String, dynamic>{
+        'full_name': _fullNameController.text.trim(),
+        'phone_number': normalizedPhone,
+        'role': _selectedRole,
+        'is_active': _isActive,
+        'role_data': roleData,
+        'department': department,
+        'specialization': specialization,
+        'production_role': _needsProductionRole ? _selectedProductionRole : null,
+        'supervisor_id': supervisorId,
+      };
+
+      await _adminUserService.updateUserProfile(userId, updates);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('User updated successfully!'),
+            backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        widget.onUserSaved();
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to update user: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+
   @override
   Widget build(BuildContext context) {
     return Dialog(
@@ -499,6 +692,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
         padding: const EdgeInsets.all(24),
         child: Form(
           key: _formKey,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -509,9 +703,9 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                   children: [
                     Icon(Icons.person_add, color: Colors.brown.shade700, size: 28),
                     const SizedBox(width: 12),
-                    const Text(
-                      'Create User Account',
-                      style: TextStyle(
+                    Text(
+                      widget.isEdit ? 'Edit User Account' : 'Create User Account',
+                      style: const TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
                       ),
@@ -530,6 +724,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                 // Full Name Field
                 TextFormField(
                   controller: _fullNameController,
+                  textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     labelText: 'Full Name *',
                     hintText: 'John Doe',
@@ -540,12 +735,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                     filled: true,
                     fillColor: Colors.grey.shade50,
                   ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Please enter full name';
-                    }
-                    return null;
-                  },
+                  validator: _validateFullName,
                 ),
                 const SizedBox(height: 16),
 
@@ -553,6 +743,8 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  readOnly: widget.isEdit,
                   decoration: InputDecoration(
                     labelText: 'Email *',
                     hintText: 'user@example.com',
@@ -563,15 +755,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                     filled: true,
                     fillColor: Colors.grey.shade50,
                   ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Please enter email';
-                    }
-                    if (!value.contains('@')) {
-                      return 'Please enter a valid email';
-                    }
-                    return null;
-                  },
+                  validator: _validateEmail,
                 ),
                 const SizedBox(height: 16),
 
@@ -579,9 +763,10 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                 TextFormField(
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     labelText: 'Phone Number (Optional)',
-                    hintText: '+1234567890',
+                    hintText: '09XXXXXXXXX or +639XXXXXXXXX',
                     prefixIcon: const Icon(Icons.phone_outlined),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8),
@@ -589,6 +774,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                     filled: true,
                     fillColor: Colors.grey.shade50,
                   ),
+                  validator: _validatePhoneNumber,
                 ),
                 const SizedBox(height: 16),
 
@@ -632,89 +818,103 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                   ],
                   onChanged: (value) {
                     if (value != null) {
+                      _handleRoleSelection(value);
+                    }
+                  },
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Please choose a role';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                ..._buildRoleSpecificFields(),
+                if (widget.isEdit)
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Account Active'),
+                    subtitle: const Text('Turn off to deactivate this account.'),
+                    value: _isActive,
+                    onChanged: (value) {
                       setState(() {
-                        _selectedRole = value;
+                        _isActive = value;
                       });
-                    }
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Password Field
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  decoration: InputDecoration(
-                    labelText: 'Password *',
-                    hintText: 'Enter password',
-                    prefixIcon: const Icon(Icons.lock_outlined),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                      ),
-                      onPressed: () {
-                        setState(() {
-                          _obscurePassword = !_obscurePassword;
-                        });
-                      },
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    filled: true,
-                    fillColor: Colors.grey.shade50,
+                    },
+                  )
+                else
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Activate user immediately'),
+                    subtitle: const Text('Enable to allow login right after creation.'),
+                    value: _activateEmail,
+                    onChanged: (value) {
+                      setState(() {
+                        _activateEmail = value;
+                      });
+                    },
                   ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please enter password';
-                    }
-                    if (value.length < 6) {
-                      return 'Password must be at least 6 characters';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
 
-                // Confirm Password Field
-                TextFormField(
-                  controller: _confirmPasswordController,
-                  obscureText: _obscureConfirmPassword,
-                  decoration: InputDecoration(
-                    labelText: 'Confirm Password *',
-                    hintText: 'Confirm password',
-                    prefixIcon: const Icon(Icons.lock_outlined),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscureConfirmPassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                if (!widget.isEdit) ...[
+                  TextFormField(
+                    controller: _passwordController,
+                    obscureText: _obscurePassword,
+                    decoration: InputDecoration(
+                      labelText: 'Password *',
+                      hintText: 'Enter password',
+                      prefixIcon: const Icon(Icons.lock_outlined),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _obscurePassword = !_obscurePassword;
+                          });
+                        },
                       ),
-                      onPressed: () {
-                        setState(() {
-                          _obscureConfirmPassword = !_obscureConfirmPassword;
-                        });
-                      },
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      filled: true,
+                      fillColor: Colors.grey.shade50,
                     ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    filled: true,
-                    fillColor: Colors.grey.shade50,
+                    validator: _validatePassword,
                   ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please confirm password';
-                    }
-                    if (value != _passwordController.text) {
-                      return 'Passwords do not match';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 24),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _confirmPasswordController,
+                    obscureText: _obscureConfirmPassword,
+                    decoration: InputDecoration(
+                      labelText: 'Confirm Password *',
+                      hintText: 'Confirm password',
+                      prefixIcon: const Icon(Icons.lock_outlined),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscureConfirmPassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _obscureConfirmPassword = !_obscureConfirmPassword;
+                          });
+                        },
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      filled: true,
+                      fillColor: Colors.grey.shade50,
+                    ),
+                    validator: _validateConfirmPassword,
+                  ),
+                  const SizedBox(height: 24),
+                ] else
+                  const SizedBox(height: 16),
 
                 // Buttons
                 Row(
@@ -726,7 +926,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                     ),
                     const SizedBox(width: 12),
                     ElevatedButton(
-                      onPressed: _isLoading ? null : _handleCreateUser,
+                      onPressed: _isLoading ? null : _handleSubmit,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.brown.shade700,
                         foregroundColor: Colors.white,
@@ -744,7 +944,7 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
                                 valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                               ),
                             )
-                          : const Text('Create User'),
+                          : Text(widget.isEdit ? 'Save Changes' : 'Create User'),
                     ),
                   ],
                 ),
@@ -755,5 +955,468 @@ class _CreateUserDialogState extends State<_CreateUserDialog> {
       ),
     );
   }
-}
 
+  void _handleRoleSelection(String role) {
+    setState(() {
+      _selectedRole = role;
+      _selectedProductionRole = 'general';
+      _departmentController.clear();
+      _specializationController.clear();
+      _supervisorIdController.clear();
+      _adminNotesController.clear();
+      _qualityCoverageController.clear();
+      _driverLicenseController.clear();
+      _driverVehicleTypeController.clear();
+      _driverPlateNumberController.clear();
+      _customerNotesController.clear();
+    });
+  }
+
+  List<Widget> _buildRoleSpecificFields() {
+    switch (_selectedRole) {
+      case 'admin':
+      case 'super_admin':
+        return [
+          _buildSectionHeading('Admin Details'),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _departmentController,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'Department *',
+              hint: 'Operations, Finance, etc.',
+              icon: Icons.apartment_outlined,
+            ),
+            validator: _validateDepartment,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _adminNotesController,
+            decoration: _buildInputDecoration(
+              label: 'Admin Notes (Optional)',
+              hint: 'Access scope, onboarding notes',
+              icon: Icons.note_alt_outlined,
+            ),
+            maxLines: 3,
+            textInputAction: TextInputAction.newline,
+          ),
+          const SizedBox(height: 16),
+        ];
+      case 'quality_controller':
+        return [
+          _buildSectionHeading('Quality Controller Details'),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _departmentController,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'Department *',
+              hint: 'Quality Assurance',
+              icon: Icons.factory_outlined,
+            ),
+            validator: _validateDepartment,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _specializationController,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'Specialization *',
+              hint: 'Finishing, Upholstery, etc.',
+              icon: Icons.rule_folder_outlined,
+            ),
+            validator: _validateSpecialization,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _qualityCoverageController,
+            textInputAction: TextInputAction.done,
+            decoration: _buildInputDecoration(
+              label: 'Coverage Area *',
+              hint: 'E.g., Final inspection, Material intake',
+              icon: Icons.map_outlined,
+            ),
+            validator: _validateCoverageArea,
+          ),
+          const SizedBox(height: 16),
+        ];
+      case 'production_team':
+        return [
+          _buildSectionHeading('Production Team Details'),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            value: _selectedProductionRole,
+            decoration: _buildInputDecoration(
+              label: 'Production Role *',
+              icon: Icons.handyman_outlined,
+            ),
+            items: _productionRoles
+                .map(
+                  (role) => DropdownMenuItem(
+                    value: role['value'],
+                    child: Text(role['label'] ?? ''),
+                  ),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() {
+                  _selectedProductionRole = value;
+                });
+              }
+            },
+            validator: _validateProductionRole,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _specializationController,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'Specialization *',
+              hint: 'Woodworking, Finishing, etc.',
+              icon: Icons.build_circle_outlined,
+            ),
+            validator: _validateSpecialization,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _departmentController,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'Department *',
+              hint: 'Carpentry, Finishing, etc.',
+              icon: Icons.groups_2_outlined,
+            ),
+            validator: _validateDepartment,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _supervisorIdController,
+            textInputAction: TextInputAction.done,
+            decoration: _buildInputDecoration(
+              label: 'Supervisor ID (Optional)',
+              hint: 'Supervisor user ID (UUID)',
+              icon: Icons.supervisor_account_outlined,
+            ),
+            validator: _validateSupervisorId,
+          ),
+          const SizedBox(height: 16),
+        ];
+      case 'delivery_driver':
+        return [
+          _buildSectionHeading('Delivery Driver Details'),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _driverLicenseController,
+            textCapitalization: TextCapitalization.characters,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'License Number *',
+              hint: 'e.g., N12-34-567890',
+              icon: Icons.credit_card_outlined,
+            ),
+            validator: _validateDriverLicense,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _driverVehicleTypeController,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.next,
+            decoration: _buildInputDecoration(
+              label: 'Vehicle Type *',
+              hint: 'L300, Motorcycle, etc.',
+              icon: Icons.local_shipping_outlined,
+            ),
+            validator: _validateVehicleType,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _driverPlateNumberController,
+            textCapitalization: TextCapitalization.characters,
+            textInputAction: TextInputAction.done,
+            decoration: _buildInputDecoration(
+              label: 'Plate Number *',
+              hint: 'ABC-1234',
+              icon: Icons.directions_car_filled_outlined,
+            ),
+            validator: _validatePlateNumber,
+          ),
+          const SizedBox(height: 16),
+        ];
+      case 'customer':
+        return [
+          _buildSectionHeading('Customer Notes'),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _customerNotesController,
+            decoration: _buildInputDecoration(
+              label: 'Internal Notes (Optional)',
+              hint: 'Preferred contact time, VIP level, etc.',
+              icon: Icons.chat_bubble_outline,
+            ),
+            maxLines: 3,
+            textInputAction: TextInputAction.newline,
+          ),
+          const SizedBox(height: 16),
+        ];
+      default:
+        return [];
+    }
+  }
+
+  Widget _buildSectionHeading(String title) {
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+
+  InputDecoration _buildInputDecoration({
+    required String label,
+    String? hint,
+    IconData? icon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      prefixIcon: icon != null ? Icon(icon) : null,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+      ),
+      filled: true,
+      fillColor: Colors.grey.shade50,
+    );
+  }
+
+  bool get _needsDepartment =>
+      _selectedRole == 'admin' ||
+      _selectedRole == 'super_admin' ||
+      _selectedRole == 'quality_controller' ||
+      _selectedRole == 'production_team';
+
+  bool get _needsSpecialization =>
+      _selectedRole == 'quality_controller' || _selectedRole == 'production_team';
+
+  bool get _needsCoverageArea => _selectedRole == 'quality_controller';
+
+  bool get _needsDriverDetails => _selectedRole == 'delivery_driver';
+
+  bool get _needsProductionRole => _selectedRole == 'production_team';
+
+  bool get _needsSupervisorId => _selectedRole == 'production_team';
+
+  String? _trimmedValue(TextEditingController controller) {
+    final value = controller.text.trim();
+    return value.isEmpty ? null : value;
+  }
+
+  String? _normalizePhilippinePhone(String? value) {
+    if (value == null) return null;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final sanitized = trimmed.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (sanitized.startsWith('+639') && sanitized.length == 13) {
+      return sanitized;
+    }
+    if (sanitized.startsWith('09') && sanitized.length == 11) {
+      return '+639${sanitized.substring(2)}';
+    }
+    return sanitized;
+  }
+
+  Map<String, dynamic> _buildRoleData() {
+    final data = <String, dynamic>{};
+
+    void addValue(String key, TextEditingController controller) {
+      final value = controller.text.trim();
+      if (value.isNotEmpty) {
+        data[key] = value;
+      }
+    }
+
+    switch (_selectedRole) {
+      case 'admin':
+      case 'super_admin':
+        addValue('notes', _adminNotesController);
+        break;
+      case 'quality_controller':
+        addValue('coverage_area', _qualityCoverageController);
+        break;
+      case 'production_team':
+        data['production_role'] = _selectedProductionRole;
+        addValue('specialization', _specializationController);
+        addValue('department', _departmentController);
+        addValue('supervisor_id', _supervisorIdController);
+        break;
+      case 'delivery_driver':
+        addValue('license_number', _driverLicenseController);
+        addValue('vehicle_type', _driverVehicleTypeController);
+        addValue('plate_number', _driverPlateNumberController);
+        break;
+      case 'customer':
+        addValue('notes', _customerNotesController);
+        break;
+      default:
+        break;
+    }
+
+    return data;
+  }
+
+  String? _validateFullName(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter full name';
+    }
+    final trimmed = value.trim();
+    if (trimmed.length < 3) {
+      return 'Full name must be at least 3 characters';
+    }
+    if (!RegExp(r"^[a-zA-Z\s'.-]+$").hasMatch(trimmed)) {
+      return 'Full name contains invalid characters';
+    }
+    return null;
+  }
+
+  String? _validateEmail(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter email';
+    }
+    final trimmed = value.trim();
+    if (!_emailRegex.hasMatch(trimmed)) {
+      return 'Please enter a valid email address';
+    }
+    return null;
+  }
+
+  String? _validatePhoneNumber(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return null;
+    }
+    final sanitized = value.trim().replaceAll(RegExp(r'[^0-9+]'), '');
+    if (!_phoneRegex.hasMatch(sanitized)) {
+      return 'Use 09XXXXXXXXX or +639XXXXXXXXX';
+    }
+    return null;
+  }
+
+  String? _validateDepartment(String? value) {
+    if (!_needsDepartment) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter department';
+    }
+    return null;
+  }
+
+  String? _validateSpecialization(String? value) {
+    if (!_needsSpecialization) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter specialization';
+    }
+    return null;
+  }
+
+  String? _validateCoverageArea(String? value) {
+    if (!_needsCoverageArea) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return 'Please describe coverage area';
+    }
+    return null;
+  }
+
+  String? _validateProductionRole(String? value) {
+    if (!_needsProductionRole) {
+      return null;
+    }
+    if (value == null || value.isEmpty) {
+      return 'Select a production role';
+    }
+    return null;
+  }
+
+  String? _validateSupervisorId(String? value) {
+    if (!_needsSupervisorId) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return null;
+    }
+    final trimmed = value.trim();
+    final uuidRegex = RegExp(r'^[0-9a-fA-F-]{36}$');
+    if (!uuidRegex.hasMatch(trimmed)) {
+      return 'Supervisor ID must be a valid UUID';
+    }
+    return null;
+  }
+
+  String? _validateDriverLicense(String? value) {
+    if (!_needsDriverDetails) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter license number';
+    }
+    return null;
+  }
+
+  String? _validateVehicleType(String? value) {
+    if (!_needsDriverDetails) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter vehicle type';
+    }
+    return null;
+  }
+
+  String? _validatePlateNumber(String? value) {
+    if (!_needsDriverDetails) {
+      return null;
+    }
+    if (value == null || value.trim().isEmpty) {
+      return 'Please enter plate number';
+    }
+    final trimmed = value.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z0-9-]{5,10}$').hasMatch(trimmed)) {
+      return 'Plate number should contain letters, numbers, or -';
+    }
+    return null;
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Please enter password';
+    }
+    if (value.length < 8) {
+      return 'Password must be at least 8 characters';
+    }
+    if (!RegExp(r'[A-Z]').hasMatch(value)) {
+      return 'Add at least one uppercase letter';
+    }
+    if (!RegExp(r'[a-z]').hasMatch(value)) {
+      return 'Add at least one lowercase letter';
+    }
+    if (!RegExp(r'[0-9]').hasMatch(value)) {
+      return 'Add at least one number';
+    }
+    return null;
+  }
+
+  String? _validateConfirmPassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Please confirm password';
+    }
+    if (value != _passwordController.text) {
+      return 'Passwords do not match';
+    }
+    return null;
+  }
+}

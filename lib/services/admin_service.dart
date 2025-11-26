@@ -34,6 +34,12 @@ class AdminService {
     required String fullName,
     String? phoneNumber,
     String role = 'admin',
+    bool isActive = true,
+    String? department,
+    String? specialization,
+    String? productionRole,
+    String? supervisorId,
+    Map<String, dynamic>? roleData,
   }) async {
     // Use unified user service to register with admin role
     await _userService.register(
@@ -42,6 +48,12 @@ class AdminService {
       fullName: fullName,
       phoneNumber: phoneNumber,
       role: role,
+      isActive: isActive,
+      department: department,
+      specialization: specialization,
+      productionRole: productionRole,
+      supervisorId: supervisorId,
+      roleData: roleData,
     );
   }
 

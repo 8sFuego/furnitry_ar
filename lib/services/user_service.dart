@@ -198,6 +198,11 @@ class UserService {
     String? phoneNumber,
     String role = 'customer',
     Map<String, dynamic>? roleData,
+    bool isActive = true,
+    String? department,
+    String? specialization,
+    String? productionRole,
+    String? supervisorId,
   }) async {
     // Sign up the user with metadata
     final userMetadata = <String, dynamic>{
@@ -207,6 +212,12 @@ class UserService {
     
     if (phoneNumber != null && phoneNumber.isNotEmpty) {
       userMetadata['phone_number'] = phoneNumber;
+    }
+    if (department != null && department.isNotEmpty) {
+      userMetadata['department'] = department;
+    }
+    if (specialization != null && specialization.isNotEmpty) {
+      userMetadata['specialization'] = specialization;
     }
     
     final response = await _supabase.auth.signUp(
@@ -221,27 +232,37 @@ class UserService {
 
     // Create or update user record in users table with the correct role
     try {
-      await _supabase
-          .from('users')
-          .upsert({
-            'id': response.user!.id,
-            'email': email,
-            'full_name': fullName,
-            'phone_number': phoneNumber,
-            'role': role,
-            'role_data': roleData ?? {},
-            'is_active': true,
-          }, onConflict: 'id');
+      final upsertData = <String, dynamic>{
+        'id': response.user!.id,
+        'email': email,
+        'full_name': fullName,
+        'phone_number': phoneNumber,
+        'role': role,
+        'role_data': roleData ?? {},
+        'is_active': isActive,
+      };
+
+      if (department != null) upsertData['department'] = department;
+      if (specialization != null) upsertData['specialization'] = specialization;
+      if (productionRole != null) upsertData['production_role'] = productionRole;
+      if (supervisorId != null) upsertData['supervisor_id'] = supervisorId;
+
+      await _supabase.from('users').upsert(upsertData, onConflict: 'id');
     } catch (e) {
       // If upsert fails, try to update the existing record
       try {
-        await _supabase
-            .from('users')
-            .update({
-              'role': role,
-              'role_data': roleData ?? {},
-            })
-            .eq('id', response.user!.id);
+        final updateData = <String, dynamic>{
+          'role': role,
+          'role_data': roleData ?? {},
+          'is_active': isActive,
+        };
+
+        if (department != null) updateData['department'] = department;
+        if (specialization != null) updateData['specialization'] = specialization;
+        if (productionRole != null) updateData['production_role'] = productionRole;
+        if (supervisorId != null) updateData['supervisor_id'] = supervisorId;
+
+        await _supabase.from('users').update(updateData).eq('id', response.user!.id);
       } catch (updateError) {
         // Log error but don't fail registration - trigger might have created it
         debugPrint('Warning: Could not update user role: $updateError');
