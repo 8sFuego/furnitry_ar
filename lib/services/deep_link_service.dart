@@ -5,7 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 class DeepLinkService {
   final _appLinks = AppLinks();
-  final _supabase = Supabase.instance.client;
+  SupabaseClient get _supabase => Supabase.instance.client;
   final _deepLinkController = StreamController<Uri>.broadcast();
   bool _hasReceivedPasswordResetLink = false;
   

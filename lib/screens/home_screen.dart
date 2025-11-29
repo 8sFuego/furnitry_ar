@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/auth_service.dart';
 import '../services/cart_service.dart';
-import 'welcome_screen.dart';
 import 'profile_screen.dart';
 import 'addresses_list_screen.dart';
 import 'browse_screen.dart';
@@ -95,10 +94,30 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       debugPrint('Error loading user profile: $e');
+      final errorString = e.toString();
+      
+      // Check if it's an authentication error (expired JWT)
+      if (errorString.contains('JWT expired') || 
+          errorString.contains('401') || 
+          errorString.contains('Unauthorized') ||
+          errorString.contains('PGRST303')) {
+        debugPrint('Session expired while loading profile, signing out');
+        // Sign out and redirect to welcome screen
+        if (mounted) {
+          try {
+            await _authService.signOut();
+            Navigator.of(context).pushNamedAndRemoveUntil('/welcome', (route) => false);
+          } catch (signOutError) {
+            debugPrint('Error signing out: $signOutError');
+          }
+        }
+        return;
+      }
+      
       setState(() {
         _isLoadingProfile = false;
       });
-      // Don't show error to user - allow them to use the app
+      // Don't show error to user for other errors - allow them to use the app
       // Profile might be missing due to database issues
     }
   }
@@ -140,8 +159,9 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
         await _authService.signOut();
         if (mounted) {
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (context) => const WelcomeScreen()),
+          // Navigate to welcome screen and clear all previous routes
+          Navigator.of(context).pushNamedAndRemoveUntil(
+            '/welcome',
             (route) => false,
           );
         }

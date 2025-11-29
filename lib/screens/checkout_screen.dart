@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:intl/intl.dart';
 import '../services/cart_service.dart';
 import '../services/order_service.dart';
@@ -265,29 +268,213 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
 
   Future<void> _pickProofImage() async {
+    // Show source selection dialog
+    final ImageSource? source = await showDialog<ImageSource>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Select Image Source'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Gallery'),
+              onTap: () => Navigator.of(context).pop(ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Camera'),
+              onTap: () => Navigator.of(context).pop(ImageSource.camera),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (source == null) return;
+
     try {
+      // Try to check and request permissions, but don't block if checks fail
+      // The image_picker plugin will handle permissions automatically
+      
+      if (source == ImageSource.camera) {
+        // Request camera permission
+        try {
+          final cameraStatus = await Permission.camera.status;
+          if (!cameraStatus.isGranted) {
+            final requestedStatus = await Permission.camera.request();
+            if (requestedStatus.isPermanentlyDenied && mounted) {
+              _showPermissionDialog(
+                'Camera Permission Required',
+                'Camera permission is permanently denied. Please enable it in app settings and restart the app.',
+              );
+              return;
+            }
+          }
+        } catch (e) {
+          debugPrint('Error checking camera permission: $e');
+          // Continue anyway - image_picker will try
+        }
+      } else {
+        // Request gallery permissions for different Android versions
+        try {
+          // Check photos permission (Android 13+)
+          PermissionStatus? photosStatus;
+          try {
+            photosStatus = await Permission.photos.status;
+            if (!photosStatus.isGranted) {
+              photosStatus = await Permission.photos.request();
+            }
+          } catch (e) {
+            debugPrint('Photos permission check failed: $e');
+          }
+          
+          // Check storage permission (Android 12 and below)
+          PermissionStatus? storageStatus;
+          try {
+            storageStatus = await Permission.storage.status;
+            if (!storageStatus.isGranted) {
+              storageStatus = await Permission.storage.request();
+            }
+          } catch (e) {
+            debugPrint('Storage permission check failed: $e');
+          }
+          
+          // Check if permanently denied
+          final isPermanentlyDenied = 
+              (photosStatus?.isPermanentlyDenied ?? false) ||
+              (storageStatus?.isPermanentlyDenied ?? false);
+          
+          if (isPermanentlyDenied && mounted) {
+            _showPermissionDialog(
+              'Storage Permission Required',
+              'Storage permission is permanently denied. Please enable it in app settings and restart the app.',
+            );
+            return;
+          }
+          
+          debugPrint('Gallery permissions - Photos: $photosStatus, Storage: $storageStatus');
+        } catch (e) {
+          debugPrint('Error checking gallery permissions: $e');
+          // Continue anyway - image_picker will try
+        }
+      }
+
+      // Small delay to ensure permissions are processed
+      await Future.delayed(const Duration(milliseconds: 500));
+      
+      debugPrint('Picking image with source: $source');
+      
+      // Try to pick image even if permission check had issues
+      // The image_picker plugin will handle permissions itself
+
+      // Pick image - image_picker will handle permissions if needed
       final XFile? image = await _imagePicker.pickImage(
-        source: ImageSource.gallery,
+        source: source,
         maxWidth: 1920,
         maxHeight: 1920,
         imageQuality: 85,
+      ).timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          throw TimeoutException('Image picker timed out');
+        },
       );
 
       if (image != null) {
         setState(() {
           _proofImage = File(image.path);
         });
+        
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Image selected successfully'),
+              backgroundColor: Colors.green,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      }
+    } on TimeoutException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Image picker timed out. Please try again.'),
+            backgroundColor: Colors.orange,
+            duration: Duration(seconds: 3),
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
+        String errorMessage = 'Error picking image';
+        final errorString = e.toString();
+        
+        // Provide user-friendly error messages
+        if (errorString.contains('channel-error') || errorString.contains('Unable to establish connection')) {
+          errorMessage = 'Image picker is not available. Please restart the app.';
+        } else if (errorString.contains('permission') || errorString.contains('Permission')) {
+          errorMessage = 'Permission denied. Please grant permission in app settings and restart the app.';
+          debugPrint('Permission error details: $errorString');
+          
+          // Check current permission status
+          try {
+            if (source == ImageSource.gallery) {
+              final photosStatus = await Permission.photos.status;
+              final storageStatus = await Permission.storage.status;
+              debugPrint('Current photos status: $photosStatus');
+              debugPrint('Current storage status: $storageStatus');
+            } else {
+              final cameraStatus = await Permission.camera.status;
+              debugPrint('Current camera status: $cameraStatus');
+            }
+          } catch (e) {
+            debugPrint('Error checking permission status in catch: $e');
+          }
+          
+          _showPermissionDialog(
+            'Permission Required',
+            'Please grant the required permission in app settings and restart the app to ensure it takes effect.',
+          );
+        } else if (errorString.contains('PlatformException')) {
+          errorMessage = 'Unable to access images. Please check app permissions and try again.';
+        } else {
+          errorMessage = 'Error picking image: ${errorString.length > 100 ? errorString.substring(0, 100) + "..." : errorString}';
+        }
+        
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error picking image: ${e.toString()}'),
+            content: Text(errorMessage),
             backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
           ),
         );
       }
     }
+  }
+
+  void _showPermissionDialog(String title, String message) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.of(context).pop();
+              await openAppSettings();
+            },
+            child: const Text('Open Settings'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadQRCode() async {

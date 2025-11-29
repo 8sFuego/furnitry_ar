@@ -4,7 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Service to handle authentication session management and state changes
 class SessionService {
-  final _supabase = Supabase.instance.client;
+  SupabaseClient get _supabase => Supabase.instance.client;
   StreamSubscription<AuthState>? _authSubscription;
   final _sessionController = StreamController<SessionState>.broadcast();
   
@@ -12,47 +12,58 @@ class SessionService {
 
   /// Initialize session service and listen to auth state changes
   void initialize() {
-    // Check initial session state
-    _checkInitialSession();
-    
-    _authSubscription = _supabase.auth.onAuthStateChange.listen((AuthState state) {
-      final event = state.event;
-      final session = state.session;
+    try {
+      // Check initial session state
+      _checkInitialSession();
       
-      debugPrint('Auth state changed: event=$event, hasSession=${session != null}');
-      
-      // Determine session state
-      SessionState sessionState;
-      if (session != null) {
-        if (event == AuthChangeEvent.passwordRecovery) {
-          debugPrint('Password recovery event detected!');
-          sessionState = SessionStatePasswordRecovery(session);
-        } else if (event == AuthChangeEvent.signedIn) {
-          sessionState = SessionStateAuthenticated(session);
-        } else if (event == AuthChangeEvent.tokenRefreshed) {
-          // Check if this might be a recovery session
-          // Recovery sessions often trigger token refresh
-          sessionState = SessionStateAuthenticated(session);
+      _authSubscription = _supabase.auth.onAuthStateChange.listen((AuthState state) {
+        final event = state.event;
+        final session = state.session;
+        
+        debugPrint('Auth state changed: event=$event, hasSession=${session != null}');
+        
+        // Determine session state
+        SessionState sessionState;
+        if (session != null) {
+          if (event == AuthChangeEvent.passwordRecovery) {
+            debugPrint('Password recovery event detected!');
+            sessionState = SessionStatePasswordRecovery(session);
+          } else if (event == AuthChangeEvent.signedIn) {
+            sessionState = SessionStateAuthenticated(session);
+          } else if (event == AuthChangeEvent.tokenRefreshed) {
+            // Check if this might be a recovery session
+            // Recovery sessions often trigger token refresh
+            sessionState = SessionStateAuthenticated(session);
+          } else {
+            sessionState = SessionStateAuthenticated(session);
+          }
         } else {
-          sessionState = SessionStateAuthenticated(session);
+          sessionState = SessionStateUnauthenticated();
         }
-      } else {
-        sessionState = SessionStateUnauthenticated();
-      }
-      
-      _sessionController.add(sessionState);
-    });
+        
+        _sessionController.add(sessionState);
+      });
+    } catch (e) {
+      // Supabase might not be initialized yet, log and retry later
+      debugPrint('Error initializing SessionService (Supabase may not be ready): $e');
+      // The service will be initialized when Supabase is ready
+    }
   }
 
   /// Check initial session state when app starts
   void _checkInitialSession() {
-    final session = currentSession;
-    if (session != null) {
-      // If we have a session on init, it might be from a deep link
-      // We'll emit it as authenticated for now, but the deep link handler will
-      // determine if it's a recovery session
-      debugPrint('Initial session found on startup');
-      _sessionController.add(SessionStateAuthenticated(session));
+    try {
+      final session = currentSession;
+      if (session != null) {
+        // If we have a session on init, it might be from a deep link
+        // We'll emit it as authenticated for now, but the deep link handler will
+        // determine if it's a recovery session
+        debugPrint('Initial session found on startup');
+        _sessionController.add(SessionStateAuthenticated(session));
+      }
+    } catch (e) {
+      // Supabase might not be initialized yet, ignore for now
+      debugPrint('Could not check initial session (Supabase may not be ready): $e');
     }
   }
 

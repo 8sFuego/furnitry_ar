@@ -54,27 +54,43 @@ void main() async {
     debugPrint('Please make sure .env file exists in the root directory.');
   }
 
-  // Initialize Supabase with values from .env
+  // Route to web app (admin/roles) or mobile app (customers)
+  // Initialize Supabase AFTER runApp() to ensure plugins are registered
+  if (kIsWeb) {
+    runApp(const AdminWebApp());
+    // Initialize Supabase for web (no native plugins needed)
+    _initializeSupabase();
+  } else {
+    runApp(const CustomerMobileApp());
+    // Initialize Supabase for mobile after a short delay to let plugins register
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 500), () {
+        _initializeSupabase();
+      });
+    });
+  }
+}
+
+// Initialize Supabase asynchronously without blocking app startup
+Future<void> _initializeSupabase() async {
   try {
     await Supabase.initialize(
       url: SupabaseConfig.supabaseUrl,
       anonKey: SupabaseConfig.supabaseAnonKey,
       authOptions: const FlutterAuthClientOptions(
         authFlowType: AuthFlowType.pkce,
-        // Enable automatic deep link handling for password reset
         autoRefreshToken: true,
       ),
     );
+    debugPrint('Supabase initialized successfully');
   } catch (e) {
     debugPrint('Error initializing Supabase: $e');
-    rethrow;
-  }
-
-  // Route to web app (admin/roles) or mobile app (customers)
-  if (kIsWeb) {
-    runApp(const AdminWebApp());
-  } else {
-    runApp(const CustomerMobileApp());
+    // Don't rethrow - allow app to start and retry later
+    // Services will handle gracefully when Supabase isn't available
+    // Retry after a longer delay
+    Future.delayed(const Duration(seconds: 2), () {
+      _initializeSupabase();
+    });
   }
 }
 
@@ -90,6 +106,7 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _deepLinkService = DeepLinkService();
   final _sessionService = SessionService();
+
   bool _hasReceivedPasswordResetLink = false;
 
   @override
@@ -105,16 +122,20 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
     super.dispose();
   }
 
-  void _initializeServices() {
+  Future<void> _initializeServices() async {
+    // Wait for Supabase to be initialized before initializing services
+    await _waitForSupabaseToInitialize();
+
     // Initialize session service first
     _sessionService.initialize();
-    
+
     // Initialize deep link service
     _deepLinkService.initialize();
-    
+
     // Check if we already received a password reset link (from initial link)
-    _hasReceivedPasswordResetLink = _deepLinkService.hasReceivedPasswordResetLink;
-    
+    _hasReceivedPasswordResetLink =
+        _deepLinkService.hasReceivedPasswordResetLink;
+
     // Listen to deep link stream - track when we receive a password reset link
     _deepLinkService.deepLinkStream.listen((uri) {
       if (_deepLinkService.isPasswordResetLink(uri)) {
@@ -127,17 +148,46 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
     // Listen to session state changes - only navigate if we received a password reset link
     _sessionService.sessionStream.listen((sessionState) {
       // Only navigate if we actually received a password reset link
-      if (sessionState is SessionStatePasswordRecovery && _hasReceivedPasswordResetLink) {
-        debugPrint('Password recovery session detected, navigating to set new password screen');
+      if (sessionState is SessionStatePasswordRecovery &&
+          _hasReceivedPasswordResetLink) {
+        debugPrint(
+          'Password recovery session detected, navigating to set new password screen',
+        );
         _navigateToSetPassword();
       }
     });
   }
 
+  Future<void> _waitForSupabaseToInitialize() async {
+    const maxWaitTime = Duration(seconds: 10);
+    const checkInterval = Duration(milliseconds: 300);
+    final startTime = DateTime.now();
+
+    while (DateTime.now().difference(startTime) < maxWaitTime) {
+      try {
+        // Try to access Supabase to check if it's initialized
+        final client = Supabase.instance.client;
+        // Try a simple operation to verify it's really ready
+        client.auth.currentSession;
+        debugPrint('Supabase is ready for service initialization');
+        return;
+      } catch (e) {
+        // Supabase not ready yet, wait and retry
+        await Future.delayed(checkInterval);
+      }
+    }
+
+    // If we get here, Supabase didn't initialize in time
+    debugPrint(
+      'Warning: Supabase not initialized after waiting ${maxWaitTime.inSeconds} seconds for services',
+    );
+    // Continue anyway - services will handle errors gracefully
+  }
+
   void _navigateToSetPassword() {
     // Ensure the widget tree is ready
     WidgetsBinding.instance.ensureVisualUpdate();
-    
+
     // Use multiple callbacks to ensure navigation happens
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Add a small delay to ensure the app is fully ready
@@ -172,14 +222,9 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
           brightness: Brightness.light,
         ),
         useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-          centerTitle: true,
-          elevation: 0,
-        ),
+        appBarTheme: const AppBarTheme(centerTitle: true, elevation: 0),
         inputDecorationTheme: InputDecorationTheme(
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           filled: true,
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
@@ -198,7 +243,9 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
         '/register': (context) => const RegisterScreen(),
         '/forgot-password': (context) => const ForgotPasswordScreen(),
         '/set-new-password': (context) {
-          final args = ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>?;
+          final args =
+              ModalRoute.of(context)!.settings.arguments
+                  as Map<String, dynamic>?;
           return SetNewPasswordScreen(
             accessToken: args?['accessToken'],
             refreshToken: args?['refreshToken'],
@@ -209,7 +256,9 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
         '/addresses': (context) => const AddressesListScreen(),
         '/address/add': (context) => const AddressFormScreen(),
         '/address/edit': (context) {
-          final address = ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>?;
+          final address =
+              ModalRoute.of(context)!.settings.arguments
+                  as Map<String, dynamic>?;
           return AddressFormScreen(address: address);
         },
         '/profile': (context) => const ProfileManagementScreen(),
@@ -227,8 +276,9 @@ class CustomerAuthWrapper extends StatefulWidget {
 }
 
 class _CustomerAuthWrapperState extends State<CustomerAuthWrapper> {
-  final _authService = AuthService();
+  AuthService? _authService;
   bool _isCheckingSession = true;
+  bool _isSupabaseReady = false;
 
   @override
   void initState() {
@@ -237,27 +287,72 @@ class _CustomerAuthWrapperState extends State<CustomerAuthWrapper> {
   }
 
   Future<void> _checkSessionState() async {
-    // Small delay to ensure everything is initialized
-    await Future.delayed(const Duration(milliseconds: 300));
-    
+    // Wait for Supabase to be initialized
+    await _waitForSupabase();
+
+    // Now create AuthService after Supabase is ready
     if (mounted) {
       setState(() {
+        _authService = AuthService();
+        _isSupabaseReady = true;
         _isCheckingSession = false;
       });
     }
   }
 
+  Future<void> _waitForSupabase() async {
+    const maxWaitTime = Duration(seconds: 10);
+    const checkInterval = Duration(milliseconds: 300);
+    final startTime = DateTime.now();
+
+    while (DateTime.now().difference(startTime) < maxWaitTime) {
+      try {
+        // Try to access Supabase to check if it's initialized
+        final client = Supabase.instance.client;
+        // Try a simple operation to verify it's really ready
+        client.auth.currentSession;
+        debugPrint('Supabase is ready in CustomerAuthWrapper');
+        return;
+      } catch (e) {
+        // Supabase not ready yet, wait and retry
+        await Future.delayed(checkInterval);
+      }
+    }
+
+    // If we get here, Supabase didn't initialize in time
+    debugPrint(
+      'Warning: Supabase not initialized after waiting ${maxWaitTime.inSeconds} seconds',
+    );
+    // Continue anyway - will show welcome screen
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_isCheckingSession) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+    if (_isCheckingSession || !_isSupabaseReady || _authService == null) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text('Loading...', style: Theme.of(context).textTheme.bodyLarge),
+            ],
+          ),
+        ),
       );
     }
 
     // Check if user is already logged in - show home screen
-    if (_authService.isLoggedIn) {
-      return const HomeScreen();
+    try {
+      if (_authService!.isLoggedIn) {
+        return const HomeScreen();
+      }
+    } catch (e) {
+      debugPrint('Error checking login status: $e');
+      // Fallback to WelcomeScreen if there's an error
+      return const WelcomeScreen();
     }
 
     // Show welcome screen if not logged in
@@ -302,9 +397,7 @@ class _WebAuthWrapperState extends State<WebAuthWrapper> {
   @override
   Widget build(BuildContext context) {
     if (_isChecking) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     final currentUser = Supabase.instance.client.auth.currentUser;
@@ -325,7 +418,6 @@ class _WebAuthWrapperState extends State<WebAuthWrapper> {
           return const AdminLoginScreen();
       }
     }
-
     return const AdminLoginScreen();
   }
 }
@@ -345,14 +437,9 @@ class AdminWebApp extends StatelessWidget {
           brightness: Brightness.light,
         ),
         useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-          centerTitle: true,
-          elevation: 0,
-        ),
+        appBarTheme: const AppBarTheme(centerTitle: true, elevation: 0),
         inputDecorationTheme: InputDecorationTheme(
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           filled: true,
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
@@ -365,36 +452,73 @@ class AdminWebApp extends StatelessWidget {
         ),
       ),
       home: const WebAuthWrapper(),
+
       routes: {
         '/admin/login': (context) => const AdminLoginScreen(),
+
         '/admin/home': (context) => const AdminHomeScreen(),
+
         '/admin/users': (context) => const UsersManagementScreen(),
+
         '/admin/furniture': (context) => const FurnitureManagementScreen(),
+
         '/admin/materials': (context) => const MaterialsManagementScreen(),
+
         '/admin/finishes': (context) => const FinishesManagementScreen(),
+
         '/admin/fabrics': (context) => const FabricsManagementScreen(),
+
         '/admin/add-ons': (context) => const AddOnsManagementScreen(),
-        '/admin/custom-designs': (context) => const CustomDesignsManagementScreen(),
+
+        '/admin/custom-designs': (context) =>
+            const CustomDesignsManagementScreen(),
+
         '/admin/orders': (context) => const OrdersManagementScreen(),
+
         '/admin/payments': (context) => const PaymentsManagementScreen(),
-        '/admin/payment-qr-codes': (context) => const PaymentQRCodesManagementScreen(),
+
+        '/admin/payment-qr-codes': (context) =>
+            const PaymentQRCodesManagementScreen(),
+
         '/admin/warranties': (context) => const WarrantiesManagementScreen(),
+
         '/admin/shipping': (context) => const ShippingManagementScreen(),
+
         // Quality Controller routes
-        '/quality-controller/home': (context) => const QualityControllerHomeScreen(),
-        '/quality-controller/items': (context) => const QualityItemsListScreen(),
-        '/quality-controller/update-status': (context) => const QualityStatusUpdateScreen(),
-        '/quality-controller/approve': (context) => const QualityApprovalScreen(),
+        '/quality-controller/home': (context) =>
+            const QualityControllerHomeScreen(),
+
+        '/quality-controller/items': (context) =>
+            const QualityItemsListScreen(),
+
+        '/quality-controller/update-status': (context) =>
+            const QualityStatusUpdateScreen(),
+
+        '/quality-controller/approve': (context) =>
+            const QualityApprovalScreen(),
+
         // Production Team routes
         '/production/home': (context) => const ProductionHomeScreen(),
+
         '/production/orders': (context) => const ProductionOrdersListScreen(),
-        '/production/update-status': (context) => const ProductionStatusUpdateScreen(),
-        '/production/request-materials': (context) => const ProductionMaterialRequestScreen(),
+
+        '/production/update-status': (context) =>
+            const ProductionStatusUpdateScreen(),
+
+        '/production/request-materials': (context) =>
+            const ProductionMaterialRequestScreen(),
+
         // Delivery Driver routes
         '/delivery-driver/home': (context) => const DeliveryDriverHomeScreen(),
-        '/delivery-driver/assignments': (context) => const DeliveryAssignmentsListScreen(),
-        '/delivery-driver/update-status': (context) => const DeliveryStatusUpdateScreen(),
+
+        '/delivery-driver/assignments': (context) =>
+            const DeliveryAssignmentsListScreen(),
+
+        '/delivery-driver/update-status': (context) =>
+            const DeliveryStatusUpdateScreen(),
+
         '/delivery-driver/proof': (context) => const DeliveryProofScreen(),
+
         // Profile route for all roles
         '/profile': (context) => const ProfileManagementScreen(),
       },

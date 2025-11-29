@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class DeliveryService {
   DeliveryService();
 
   final SupabaseClient _supabase = Supabase.instance.client;
+  void _log(String message) => debugPrint('[DeliveryService] $message');
 
   static const List<String> _defaultStatuses = [
     'ready_for_delivery',
@@ -111,92 +113,111 @@ class DeliveryService {
       throw Exception('Invalid delivery status: $nextStatus');
     }
 
-    final assignment = await _supabase
-        .from('delivery_assignments')
-        .select('id, shipping_id, status')
-        .eq('order_id', orderId)
-        .eq('driver_id', driverId)
-        .maybeSingle();
+    _log(
+      'Updating order $orderId -> $nextStatus by driver $driverId, notes: ${notes ?? '-'}',
+    );
 
-    if (assignment == null) {
-      throw Exception('This order is not assigned to you.');
-    }
+    try {
+      final assignment = await _supabase
+          .from('delivery_assignments')
+          .select('id, shipping_id, status')
+          .eq('order_id', orderId)
+          .eq('driver_id', driverId)
+          .maybeSingle();
 
-    final orderRecord = await _supabase
-        .from('orders')
-        .select('status')
-        .eq('id', orderId)
-        .maybeSingle();
+      _log('Assignment lookup: ${assignment ?? 'none'}');
 
-    final currentStatus = orderRecord?['status'] as String?;
-    final possibleTransitions =
-        _allowedTransitions[currentStatus] ?? const <String>[];
-
-    if (!possibleTransitions.contains(nextStatus)) {
-      throw Exception(
-        'Cannot move order from $currentStatus to $nextStatus.',
-      );
-    }
-
-    final now = DateTime.now().toIso8601String();
-
-    final orderUpdates = <String, dynamic>{
-      'status': nextStatus == 'completed' ? 'completed' : nextStatus,
-      'updated_at': now,
-    };
-
-    if (nextStatus == 'out_for_delivery') {
-      orderUpdates['production_status'] = 'shipped';
-    } else if (nextStatus == 'delivered') {
-      orderUpdates['production_status'] = 'shipped';
-      orderUpdates['delivered_at'] = now;
-    } else if (nextStatus == 'completed') {
-      orderUpdates['production_status'] = 'completed';
-      orderUpdates['delivered_at'] =
-          orderUpdates['delivered_at'] ?? now;
-      orderUpdates['completed_at'] = now;
-    }
-
-    await _supabase.from('orders').update(orderUpdates).eq('id', orderId);
-
-    final shippingId = assignment['shipping_id'] as String?;
-    if (shippingId != null) {
-      final shippingUpdates = <String, dynamic>{
-        'updated_at': now,
-        'status': nextStatus == 'out_for_delivery'
-            ? 'out_for_delivery'
-            : 'delivered',
-      };
-
-      if (nextStatus != 'out_for_delivery') {
-        shippingUpdates['actual_delivery_date'] = now;
+      if (assignment == null) {
+        throw Exception('This order is not assigned to you.');
       }
 
+      final orderRecord = await _supabase
+          .from('orders')
+          .select('status')
+          .eq('id', orderId)
+          .maybeSingle();
+
+      _log('Current order status: ${orderRecord?['status']}');
+
+      final currentStatus = orderRecord?['status'] as String?;
+      final possibleTransitions =
+          _allowedTransitions[currentStatus] ?? const <String>[];
+
+      if (!possibleTransitions.contains(nextStatus)) {
+        throw Exception(
+          'Cannot move order from $currentStatus to $nextStatus.',
+        );
+      }
+
+      final now = DateTime.now().toIso8601String();
+
+      final orderUpdates = <String, dynamic>{
+        'status': nextStatus == 'completed' ? 'completed' : nextStatus,
+        'updated_at': now,
+      };
+
+      if (nextStatus == 'out_for_delivery') {
+        orderUpdates['production_status'] = 'shipped';
+      } else if (nextStatus == 'delivered') {
+        orderUpdates['production_status'] = 'shipped';
+        orderUpdates['delivered_at'] = now;
+      } else if (nextStatus == 'completed') {
+        orderUpdates['production_status'] = 'completed';
+        orderUpdates['delivered_at'] =
+            orderUpdates['delivered_at'] ?? now;
+        orderUpdates['completed_at'] = now;
+      }
+
+      _log('Order update payload: $orderUpdates');
+
+      await _supabase.from('orders').update(orderUpdates).eq('id', orderId);
+
+      final shippingId = assignment['shipping_id'] as String?;
+      if (shippingId != null) {
+        final shippingUpdates = <String, dynamic>{
+          'updated_at': now,
+          'status': nextStatus == 'out_for_delivery'
+              ? 'out_for_delivery'
+              : 'delivered',
+        };
+
+        if (nextStatus != 'out_for_delivery') {
+          shippingUpdates['actual_delivery_date'] = now;
+        }
+
+        _log('Shipping update payload ($shippingId): $shippingUpdates');
+
+        await _supabase
+            .from('shipping')
+            .update(shippingUpdates)
+            .eq('id', shippingId);
+      }
+
+      final assignmentUpdates = <String, dynamic>{
+        'status': nextStatus == 'completed' ? 'delivered' : nextStatus,
+        'updated_at': now,
+      };
+
+      if (nextStatus == 'out_for_delivery') {
+        assignmentUpdates['picked_up_at'] = now;
+      } else if (nextStatus == 'delivered' || nextStatus == 'completed') {
+        assignmentUpdates['delivered_at'] = now;
+      }
+
+      if (notes != null && notes.isNotEmpty) {
+        assignmentUpdates['delivery_notes'] = notes;
+      }
+
+      _log('Assignment update payload (${assignment['id']}): $assignmentUpdates');
+
       await _supabase
-          .from('shipping')
-          .update(shippingUpdates)
-          .eq('id', shippingId);
+          .from('delivery_assignments')
+          .update(assignmentUpdates)
+          .eq('id', assignment['id']);
+    } catch (error, stackTrace) {
+      _log('updateDeliveryStatus failed: $error\n$stackTrace');
+      rethrow;
     }
-
-    final assignmentUpdates = <String, dynamic>{
-      'status': nextStatus == 'completed' ? 'delivered' : nextStatus,
-      'updated_at': now,
-    };
-
-    if (nextStatus == 'out_for_delivery') {
-      assignmentUpdates['picked_up_at'] = now;
-    } else if (nextStatus == 'delivered' || nextStatus == 'completed') {
-      assignmentUpdates['delivered_at'] = now;
-    }
-
-    if (notes != null && notes.isNotEmpty) {
-      assignmentUpdates['delivery_notes'] = notes;
-    }
-
-    await _supabase
-        .from('delivery_assignments')
-        .update(assignmentUpdates)
-        .eq('id', assignment['id']);
   }
 
   Future<void> submitProofOfDelivery({

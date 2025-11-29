@@ -2,7 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
-  final SupabaseClient _supabase = Supabase.instance.client;
+  SupabaseClient get _supabase {
+    try {
+      return Supabase.instance.client;
+    } catch (e) {
+      debugPrint('Supabase not initialized yet: $e');
+      rethrow;
+    }
+  }
 
   // Get current user
   User? get currentUser => _supabase.auth.currentUser;
