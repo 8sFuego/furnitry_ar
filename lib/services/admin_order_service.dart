@@ -1,10 +1,12 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'order_workflow_service.dart';
+import 'custom_design_status_sync_service.dart';
 
 class AdminOrderService {
   final SupabaseClient _supabase = Supabase.instance.client;
   final OrderWorkflowService _workflowService = OrderWorkflowService();
+  final CustomDesignStatusSyncService _customDesignSync = CustomDesignStatusSyncService();
 
   // Get all orders with optional filters
   Future<List<Map<String, dynamic>>> getAllOrders({
@@ -35,13 +37,25 @@ class AdminOrderService {
         query = query.lte('created_at', endDate.toIso8601String());
       }
 
+      final orders = await query.order('created_at', ascending: false);
+      
+      // Filter by search query on client side since we're using joins
+      List<Map<String, dynamic>> filteredOrders = List<Map<String, dynamic>>.from(orders);
       if (searchQuery != null && searchQuery.isNotEmpty) {
-        query = query.ilike('order_number', '%$searchQuery%');
+        final queryLower = searchQuery.toLowerCase();
+        filteredOrders = filteredOrders.where((order) {
+          final orderNumber = order['order_number']?.toString().toLowerCase() ?? '';
+          final user = order['users'] as Map<String, dynamic>?;
+          final customerName = user?['full_name']?.toString().toLowerCase() ?? '';
+          final customerEmail = user?['email']?.toString().toLowerCase() ?? '';
+
+          return orderNumber.contains(queryLower) ||
+                 customerName.contains(queryLower) ||
+                 customerEmail.contains(queryLower);
+        }).toList();
       }
 
-      final orders = await query.order('created_at', ascending: false);
-
-      return List<Map<String, dynamic>>.from(orders);
+      return filteredOrders;
     } catch (e) {
       throw Exception('Failed to fetch orders: $e');
     }
@@ -109,6 +123,9 @@ class AdminOrderService {
       } else if (status == 'cancelled') {
         await _workflowService.refreshOrderProductionStatus(orderId);
       }
+      
+      // Sync custom design status when order status changes
+      await _customDesignSync.syncCustomDesignStatusFromOrder(orderId);
     } catch (e) {
       throw Exception('Failed to update order status: $e');
     }
@@ -118,7 +135,7 @@ class AdminOrderService {
     try {
       final order = await _supabase
           .from('orders')
-          .select('requires_production')
+          .select('requires_production, requires_customization, order_type, custom_design_id, payment_status')
           .eq('id', orderId)
           .maybeSingle();
 
@@ -127,8 +144,62 @@ class AdminOrderService {
       }
 
       final requiresProduction = order['requires_production'] == true;
-      final status = requiresProduction ? 'waiting_for_production' : 'waiting_for_qc';
-      final productionStatus = requiresProduction ? 'pending' : 'quality_check';
+      final requiresCustomization = order['requires_customization'] == true;
+      final orderType = order['order_type'] as String?;
+      final isCustomDesign = orderType == 'custom_design';
+      
+      // Check if payment is already paid/verified for custom design orders
+      bool shouldGoToProduction = false;
+      if (isCustomDesign && requiresProduction) {
+        // Check if first installment is paid
+        final payment = await _supabase
+            .from('payments')
+            .select('payment_status, payment_type, payment_installments(status)')
+            .eq('order_id', orderId)
+            .maybeSingle();
+        
+        if (payment != null) {
+          final payStatus = payment['payment_status'] as String?;
+          final payType = payment['payment_type'] as String?;
+          
+          // If full payment is paid, go directly to production
+          if (payStatus == 'paid' || payStatus == 'verified') {
+            shouldGoToProduction = true;
+          }
+          // If installment payment, check if first installment is paid
+          else if (payType == 'installment') {
+            final installments = payment['payment_installments'] as List?;
+            if (installments != null && installments.isNotEmpty) {
+              final firstInstallment = installments.firstWhere(
+                (inst) => (inst['installment_number'] as int?) == 1,
+                orElse: () => installments.first,
+              );
+              final instStatus = firstInstallment['status'] as String?;
+              if (instStatus == 'paid' || instStatus == 'verified') {
+                shouldGoToProduction = true;
+              }
+            }
+          }
+        }
+      }
+      
+      // Determine order status based on requirements and payment status
+      String status;
+      String productionStatus;
+      
+      if (shouldGoToProduction) {
+        // Payment is paid, go directly to in_production
+        status = 'in_production';
+        productionStatus = 'in_progress';
+      } else if (requiresProduction || requiresCustomization) {
+        // Payment not yet paid, wait for production
+        status = 'waiting_for_production';
+        productionStatus = 'pending';
+      } else {
+        // No production needed
+        status = 'waiting_for_qc';
+        productionStatus = 'quality_check';
+      }
 
       await _supabase.from('orders').update({
         'status': status,
@@ -136,7 +207,24 @@ class AdminOrderService {
         'updated_at': DateTime.now().toIso8601String(),
       }).eq('id', orderId);
 
+      // Sync workflow pipeline - this will create workflow records for all order items
       await _workflowService.syncOrderPipeline(orderId);
+      
+      // If going directly to production, update workflow status to in_production
+      if (shouldGoToProduction) {
+        await _supabase
+            .from('order_item_workflow')
+            .update({
+              'status': 'in_production',
+              'production_started_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('order_id', orderId)
+            .eq('status', 'approved');
+      }
+      
+      // Sync custom design status (if custom design order)
+      await _customDesignSync.syncCustomDesignStatusFromOrder(orderId);
     } catch (e) {
       throw Exception('Failed to approve order: $e');
     }
@@ -150,6 +238,9 @@ class AdminOrderService {
         if (reason != null && reason.isNotEmpty) 'admin_notes': reason,
         'updated_at': DateTime.now().toIso8601String(),
       }).eq('id', orderId);
+      
+      // Sync custom design status when order is rejected
+      await _customDesignSync.syncCustomDesignStatusFromOrder(orderId);
     } catch (e) {
       throw Exception('Failed to reject order: $e');
     }

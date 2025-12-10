@@ -15,6 +15,7 @@ import 'stock_requests_list_screen.dart';
 import 'custom_designs_list_screen.dart';
 import 'warranties_list_screen.dart';
 import 'ar_settings_screen.dart';
+import 'orders_to_review_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -547,7 +548,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       title: 'Rate & Review Products',
                       description: 'Share your experience with products',
                       color: Colors.amber.shade700,
-                      onTap: () => _showComingSoon('Reviews & Ratings'),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const OrdersToReviewScreen(),
+                          ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 12),
                     _buildActionCard(

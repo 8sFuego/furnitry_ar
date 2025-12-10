@@ -167,7 +167,7 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          status.toUpperCase(),
+                          _getStatusLabel(status),
                           style: TextStyle(
                             color: _getStatusColor(status),
                             fontWeight: FontWeight.bold,
@@ -221,7 +221,7 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
                     ),
                   ),
                   Text(
-                    '\$${totalAmount.toStringAsFixed(2)}',
+                    '₱${totalAmount.toStringAsFixed(2)}',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -266,21 +266,81 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
     }
   }
 
+  String _getStatusLabel(String status) {
+    switch (status.toLowerCase()) {
+      case 'pending_admin_approval':
+        return 'Pending Approval';
+      case 'pending':
+        return 'Pending';
+      case 'confirmed':
+        return 'Confirmed';
+      case 'processing':
+        return 'Processing';
+      case 'waiting_for_production':
+        return 'In Production';
+      case 'waiting_for_qc':
+        return 'Quality Check';
+      case 'ready_for_delivery':
+        return 'Ready for Delivery';
+      case 'out_for_delivery':
+        return 'Out for Delivery';
+      case 'delivered':
+        return 'Delivered';
+      case 'completed':
+        return 'Completed';
+      case 'shipped':
+        return 'Shipped';
+      case 'cancelled':
+        return 'Cancelled';
+      case 'rejected':
+        return 'Rejected';
+      // Warranty statuses
+      case 'warranty_pickup_scheduled':
+        return 'Warranty Pickup Scheduled';
+      case 'warranty_in_repair':
+        return 'Warranty In Repair';
+      case 'warranty_ready_for_return':
+        return 'Warranty Ready for Return';
+      case 'warranty_return_delivered':
+        return 'Warranty Return Delivered';
+      default:
+        return status.toUpperCase();
+    }
+  }
+
   Color _getStatusColor(String status) {
     switch (status.toLowerCase()) {
       case 'pending':
+      case 'pending_admin_approval':
         return Colors.orange;
       case 'confirmed':
       case 'processing':
         return Colors.blue;
+      case 'waiting_for_production':
+      case 'waiting_for_qc':
+        return Colors.purple;
       case 'shipped':
       case 'in_transit':
         return Colors.purple;
+      case 'ready_for_delivery':
+        return Colors.green;
+      case 'out_for_delivery':
+        return Colors.orange;
       case 'delivered':
       case 'completed':
         return Colors.green;
       case 'cancelled':
+      case 'rejected':
         return Colors.red;
+      // Warranty statuses
+      case 'warranty_pickup_scheduled':
+        return Colors.amber; // Yellow/amber for scheduled
+      case 'warranty_in_repair':
+        return Colors.deepPurple; // Purple for in repair
+      case 'warranty_ready_for_return':
+        return Colors.blue; // Blue for ready
+      case 'warranty_return_delivered':
+        return Colors.orange; // Orange for delivered (awaiting confirmation)
       default:
         return Colors.grey;
     }

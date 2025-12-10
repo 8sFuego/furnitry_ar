@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../services/auth_service.dart';
+import '../../services/profile_service.dart';
+import '../../services/delivery_service.dart';
 
 class DeliveryDriverHomeScreen extends StatefulWidget {
   const DeliveryDriverHomeScreen({super.key});
@@ -8,22 +11,84 @@ class DeliveryDriverHomeScreen extends StatefulWidget {
 }
 
 class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
+  final _authService = AuthService();
+  final _profileService = ProfileService();
+  final _deliveryService = DeliveryService();
   Map<String, dynamic>? _profile;
   bool _isLoading = true;
   int _selectedIndex = 0;
+  Map<String, dynamic>? _stats;
 
   @override
   void initState() {
     super.initState();
     _loadProfile();
+    _loadStats();
   }
 
   Future<void> _loadProfile() async {
-    // TODO: Load delivery driver profile
+    debugPrint('[DeliveryDriverHomeScreen] Loading driver profile...');
+    try {
+      final profile = await _profileService.getProfile();
+      debugPrint('[DeliveryDriverHomeScreen] Profile loaded: ${profile != null}');
+      if (mounted) {
+        setState(() {
+          _profile = profile;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[DeliveryDriverHomeScreen] Error loading profile: $e');
+      if (mounted) {
     setState(() {
-      _profile = {'full_name': 'Delivery Driver', 'email': 'driver@furnitry.com'};
+          _profile = {
+            'full_name': _authService.currentUser?.email?.split('@')[0] ?? 'Delivery Driver',
+            'email': _authService.currentUser?.email ?? 'driver@furnitry.com'
+          };
       _isLoading = false;
     });
+      }
+    }
+  }
+
+  Future<void> _loadStats() async {
+    debugPrint('[DeliveryDriverHomeScreen] Loading delivery stats...');
+    try {
+      // Fetch ALL assignments (no status filter) to get accurate stats
+      final allAssignments = await _deliveryService.getAssignments(status: null);
+      
+      // Calculate stats based on delivery assignment status (not order status)
+      final stats = {
+        'total': allAssignments.length,
+        'ready': allAssignments.where((a) => a['status'] == 'assigned').length,
+        'in_transit': allAssignments.where((a) => 
+          ['picked_up', 'in_transit', 'out_for_delivery'].contains(a['status'])
+        ).length,
+        'delivered': allAssignments.where((a) => 
+          ['delivered', 'completed'].contains(a['status'])
+        ).length,
+      };
+      debugPrint('[DeliveryDriverHomeScreen] Stats loaded: $stats');
+      debugPrint('[DeliveryDriverHomeScreen] Total assignments: ${allAssignments.length}');
+      if (mounted) {
+        setState(() {
+          _stats = stats;
+        });
+      }
+    } catch (e) {
+      debugPrint('[DeliveryDriverHomeScreen] Error loading stats: $e');
+      // Set default stats on error
+      if (mounted) {
+        setState(() {
+          _stats = {
+            'total': 0,
+            'ready': 0,
+            'in_transit': 0,
+            'delivered': 0,
+          };
+        });
+      }
+    }
   }
 
   Future<void> _handleLogout() async {
@@ -46,8 +111,24 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
     );
 
     if (confirm == true && mounted) {
-      // TODO: Implement logout
-      Navigator.of(context).pushReplacementNamed('/admin/login');
+      try {
+        await _authService.signOut();
+        if (mounted) {
+          Navigator.of(context).pushNamedAndRemoveUntil(
+            '/welcome',
+            (route) => false,
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Error logging out: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -65,30 +146,59 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
 
     final name = _profile?['full_name'] as String? ?? 'Delivery Driver';
     final email = _profile?['email'] as String? ?? '';
+    final isMobile = MediaQuery.of(context).size.width < 768;
 
-    return Scaffold(
-      body: Row(
-        children: [
-          // Sidebar Navigation
-          _buildSidebar(name, email),
-          
-          // Main Content Area
-          Expanded(
-            child: Column(
-              children: [
-                // Top Header
-                _buildHeader(name),
-                
-                // Main Content
-                Expanded(
-                  child: _buildDashboardContent(),
-                ),
-              ],
+    if (isMobile) {
+      // Mobile layout with bottom navigation
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Delivery Dashboard'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () {
+                _loadStats();
+                _loadProfile();
+              },
+              tooltip: 'Refresh',
             ),
-          ),
-        ],
-      ),
-    );
+            IconButton(
+              icon: const Icon(Icons.logout),
+              onPressed: _handleLogout,
+              tooltip: 'Logout',
+            ),
+          ],
+        ),
+        body: _buildDashboardContent(),
+        bottomNavigationBar: _buildBottomNavigation(),
+        drawer: _buildMobileDrawer(name, email),
+      );
+    } else {
+      // Desktop layout with sidebar
+      return Scaffold(
+        body: Row(
+          children: [
+            // Sidebar Navigation
+            _buildSidebar(name, email),
+            
+            // Main Content Area
+            Expanded(
+              child: Column(
+                children: [
+                  // Top Header
+                  _buildHeader(name),
+                  
+                  // Main Content
+                  Expanded(
+                    child: _buildDashboardContent(),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
   }
 
   Widget _buildSidebar(String name, String email) {
@@ -301,7 +411,7 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
   Widget _buildHeader(String name) {
     return Container(
       height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [
@@ -314,21 +424,23 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
       ),
       child: Row(
         children: [
-          Text(
-            'Delivery Dashboard',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-              color: Colors.grey.shade900,
+          Expanded(
+            child: Text(
+              'Delivery Dashboard',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade900,
+              ),
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          const Spacer(),
           IconButton(
             icon: Icon(Icons.notifications_outlined, color: Colors.grey.shade700),
             onPressed: () {},
             tooltip: 'Notifications',
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
           PopupMenuButton<String>(
             icon: CircleAvatar(
               radius: 16,
@@ -378,6 +490,151 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
     );
   }
 
+  Widget _buildMobileDrawer(String name, String email) {
+    return Drawer(
+      child: Column(
+        children: [
+          // Header
+          DrawerHeader(
+            decoration: BoxDecoration(
+              color: Colors.brown.shade700,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 30,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    name.isNotEmpty ? name[0].toUpperCase() : 'D',
+                    style: TextStyle(
+                      color: Colors.brown.shade700,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  email,
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.8),
+                    fontSize: 14,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Menu Items
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.dashboard),
+                  title: const Text('Dashboard'),
+                  selected: _selectedIndex == 0,
+                  onTap: () {
+                    setState(() => _selectedIndex = 0);
+                    Navigator.pop(context);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.assignment),
+                  title: const Text('Assigned Deliveries'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/delivery-driver/assignments');
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.update),
+                  title: const Text('Update Delivery Status'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/delivery-driver/update-status');
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.camera_alt),
+                  title: const Text('Submit Proof of Delivery'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/delivery-driver/proof');
+                  },
+                ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.person),
+                  title: const Text('Profile'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/profile');
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.logout, color: Colors.red),
+                  title: const Text('Logout', style: TextStyle(color: Colors.red)),
+                  onTap: _handleLogout,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomNavigation() {
+    return BottomNavigationBar(
+      currentIndex: _selectedIndex,
+      onTap: (index) {
+        setState(() => _selectedIndex = index);
+        switch (index) {
+          case 0:
+            // Dashboard - already here
+            break;
+          case 1:
+            Navigator.pushNamed(context, '/delivery-driver/assignments');
+            break;
+          case 2:
+            Navigator.pushNamed(context, '/delivery-driver/update-status');
+            break;
+          case 3:
+            Navigator.pushNamed(context, '/delivery-driver/proof');
+            break;
+        }
+      },
+      type: BottomNavigationBarType.fixed,
+      items: const [
+        BottomNavigationBarItem(
+          icon: Icon(Icons.dashboard),
+          label: 'Dashboard',
+        ),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.assignment),
+          label: 'Deliveries',
+        ),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.update),
+          label: 'Update',
+        ),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.camera_alt),
+          label: 'Proof',
+        ),
+      ],
+    );
+  }
+
   Widget _buildDashboardContent() {
     return Container(
       color: const Color(0xFFF8FAFC),
@@ -404,6 +661,39 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
             ),
             const SizedBox(height: 32),
 
+            // Stats Cards
+            if (_stats != null) ...[
+              Text(
+                'Delivery Overview',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade900,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildStatCard('Total', '${_stats!['total']}', Colors.blue),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _buildStatCard('Ready', '${_stats!['ready']}', Colors.orange),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _buildStatCard('In Transit', '${_stats!['in_transit']}', Colors.purple),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _buildStatCard('Delivered', '${_stats!['delivered']}', Colors.green),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 32),
+            ],
+
             // Quick Actions
             Text(
               'Quick Actions',
@@ -422,24 +712,71 @@ class _DeliveryDriverHomeScreenState extends State<DeliveryDriverHomeScreen> {
                   'View Assigned Deliveries',
                   Icons.assignment_outlined,
                   Colors.blue,
-                  () => Navigator.pushNamed(context, '/delivery-driver/assignments'),
+                  () {
+                    debugPrint('[DeliveryDriverHomeScreen] Navigating to assignments list');
+                    Navigator.pushNamed(context, '/delivery-driver/assignments');
+                  },
                 ),
                 _buildQuickActionCard(
                   'Update Delivery Status',
                   Icons.update_outlined,
                   Colors.orange,
-                  () => Navigator.pushNamed(context, '/delivery-driver/update-status'),
+                  () {
+                    debugPrint('[DeliveryDriverHomeScreen] Navigating to assignments list for status update');
+                    Navigator.pushNamed(context, '/delivery-driver/assignments');
+                  },
                 ),
                 _buildQuickActionCard(
                   'Submit Proof of Delivery',
                   Icons.camera_alt_outlined,
                   Colors.green,
-                  () => Navigator.pushNamed(context, '/delivery-driver/proof'),
+                  () {
+                    debugPrint('[DeliveryDriverHomeScreen] Navigating to proof submission screen');
+                    Navigator.pushNamed(context, '/delivery-driver/proof');
+                  },
                 ),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildStatCard(String title, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 32,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey.shade600,
+            ),
+          ),
+        ],
       ),
     );
   }

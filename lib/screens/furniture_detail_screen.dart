@@ -1,10 +1,15 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/furniture_service.dart';
 import '../services/cart_service.dart';
 import '../services/stock_request_service.dart';
+import '../services/customer_finishes_service.dart';
+import '../services/customer_fabrics_service.dart';
+import '../services/customer_add_ons_service.dart';
 import '../widgets/reviews_section.dart';
 import 'stock_request_screen.dart';
+import 'furniture_3d_viewer_screen.dart';
 
 class FurnitureDetailScreen extends StatefulWidget {
   final String furnitureId;
@@ -22,18 +27,44 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
   final _furnitureService = FurnitureService();
   final _cartService = CartService();
   final _stockRequestService = StockRequestService();
+  final _finishesService = CustomerFinishesService();
+  final _fabricsService = CustomerFabricsService();
+  final _addOnsService = CustomerAddOnsService();
   Map<String, dynamic>? _furniture;
   bool _isLoading = true;
   bool _isAddingToCart = false;
   bool _hasPendingStockRequest = false;
   int _selectedImageIndex = 0;
-  Map<String, String> _resolvedNames = {}; // Cache for resolved IDs
+  Map<String, String> _resolvedNames = {}; // Cache for resolved IDs (key: field_name, value: display_name)
 
   @override
   void initState() {
     super.initState();
+    // Ensure status bar is visible
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+    );
     _loadFurniture();
     _checkPendingStockRequest();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Restore status bar when screen regains focus (e.g., returning from 3D viewer)
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+    );
   }
 
   Future<void> _checkPendingStockRequest() async {
@@ -54,17 +85,23 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
       // Resolve material, finish, fabric, and add-on IDs if they exist in product_details
       if (furniture != null && furniture['product_details'] != null) {
         await _resolveProductDetailIds(furniture['product_details']);
+        // Trigger setState after resolving to update UI with names
+        if (mounted) {
+          setState(() {});
+        }
       }
       
-      setState(() {
-        _furniture = furniture;
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() {
-        _isLoading = false;
-      });
       if (mounted) {
+        setState(() {
+          _furniture = furniture;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error loading furniture: ${e.toString()}'),
@@ -84,9 +121,43 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
       if (details['material_id'] != null) {
         final materialId = details['material_id'].toString();
         if (_isUuid(materialId)) {
-          final material = await _furnitureService.getMaterialById(materialId);
-          if (material != null && material['name'] != null) {
-            _resolvedNames['material_id'] = material['name'].toString();
+          try {
+            final material = await _furnitureService.getMaterialById(materialId);
+            if (material != null && material['name'] != null) {
+              _resolvedNames['material_id'] = material['name'].toString();
+            }
+          } catch (e) {
+            debugPrint('Error resolving material_id: $e');
+          }
+        }
+      }
+
+      // Resolve finish_id
+      if (details['finish_id'] != null) {
+        final finishId = details['finish_id'].toString();
+        if (_isUuid(finishId)) {
+          try {
+            final finish = await _finishesService.getFinishById(finishId);
+            if (finish != null && finish['name'] != null) {
+              _resolvedNames['finish_id'] = finish['name'].toString();
+            }
+          } catch (e) {
+            debugPrint('Error resolving finish_id: $e');
+          }
+        }
+      }
+
+      // Resolve fabric_id
+      if (details['fabric_id'] != null) {
+        final fabricId = details['fabric_id'].toString();
+        if (_isUuid(fabricId)) {
+          try {
+            final fabric = await _fabricsService.getFabricById(fabricId);
+            if (fabric != null && fabric['name'] != null) {
+              _resolvedNames['fabric_id'] = fabric['name'].toString();
+            }
+          } catch (e) {
+            debugPrint('Error resolving fabric_id: $e');
           }
         }
       }
@@ -98,13 +169,22 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
             .where((id) => _isUuid(id))
             .toList();
         if (addOnIds.isNotEmpty) {
-          // TODO: Resolve add-on IDs when add-ons table is available
-          // For now, we'll skip displaying them
+          try {
+            final addOns = await _addOnsService.getAddOnsByIds(addOnIds);
+            if (addOns.isNotEmpty) {
+              final addOnNames = addOns
+                  .map((a) => a['name']?.toString())
+                  .where((name) => name != null && name.isNotEmpty)
+                  .toList();
+              if (addOnNames.isNotEmpty) {
+                _resolvedNames['add_on_ids'] = addOnNames.join(', ');
+              }
+            }
+          } catch (e) {
+            debugPrint('Error resolving add_on_ids: $e');
+          }
         }
       }
-
-      // TODO: Resolve finish_id and fabric_id when their tables are available
-      // For now, if they're not UUIDs, they'll be displayed as-is
     } catch (e) {
       debugPrint('Error resolving product detail IDs: $e');
     }
@@ -345,7 +425,11 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
                       ..._buildDimensionsSpecs(_furniture!['dimensions']),
                       const SizedBox(height: 8),
                     ],
-                    // Extract all fields from product_details JSONB
+                    // Material, Finish, Fabric, Add-on in correct order from product_details
+                    if (_furniture!['product_details'] != null) ...[
+                      ..._buildProductDetailsCoreSpecs(_furniture!['product_details']),
+                    ],
+                    // Extract all other fields from product_details JSONB (excluding Material, Finish, Fabric, Add-on)
                     if (_furniture!['product_details'] != null) ...[
                       ..._buildProductDetailsSpecs(_furniture!['product_details']),
                     ],
@@ -369,14 +453,20 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('AR View feature coming soon!'),
+                            final arModelUrl = _furniture!['ar_model_url'] as String?;
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => Furniture3DViewerScreen(
+                                  furnitureId: widget.furnitureId,
+                                  furnitureName: _furniture!['name'] ?? 'Unknown',
+                                  modelUrl: arModelUrl,
+                                ),
                               ),
                             );
                           },
                           icon: const Icon(Icons.view_in_ar),
-                          label: const Text('View in AR'),
+                          label: const Text('Go to 3D Viewer'),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 16),
                           ),
@@ -626,6 +716,59 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
     return null;
   }
   
+  /// Build core specs (Material, Finish, Fabric, Add-on) in correct order
+  List<Widget> _buildProductDetailsCoreSpecs(dynamic productDetails) {
+    final List<Widget> specs = [];
+    final Map<String, dynamic>? details = _parseJsonB(productDetails);
+    if (details == null) return specs;
+
+    // Define the order: Material, Finish, Fabric, Add-on
+    final orderedFields = [
+      {'key': 'material_id', 'label': 'Material', 'textKey': 'material'},
+      {'key': 'finish_id', 'label': 'Finish', 'textKey': 'finish'},
+      {'key': 'fabric_id', 'label': 'Fabric', 'textKey': 'fabric'},
+      {'key': 'add_on_ids', 'label': 'Add-ons', 'textKey': 'add_ons'},
+    ];
+
+    // Process in order: Material, Finish, Fabric, Add-on
+    for (final field in orderedFields) {
+      final idKey = field['key'] as String;
+      final label = field['label'] as String;
+      final textKey = field['textKey'] as String;
+
+      // First check if there's a text version (e.g., 'material', 'finish', etc.)
+      final textValue = details[textKey];
+      if (textValue != null && textValue.toString().trim().isNotEmpty) {
+        specs.add(_buildSpecItem(label, textValue.toString()));
+        continue;
+      }
+
+      // Check if there's an ID version that we've resolved
+      final idValue = details[idKey];
+      if (idValue != null) {
+        // Check if we have a resolved name
+        if (_resolvedNames.containsKey(idKey)) {
+          specs.add(_buildSpecItem(label, _resolvedNames[idKey]!));
+          continue;
+        }
+
+        // Handle list of IDs (for add_on_ids)
+        if (idValue is List && idValue.isNotEmpty) {
+          if (_resolvedNames.containsKey(idKey)) {
+            specs.add(_buildSpecItem(label, _resolvedNames[idKey]!));
+          }
+          // Skip if not resolved (UUID list)
+        } else if (!_isUuid(idValue.toString())) {
+          // If it's not a UUID, display it directly
+          specs.add(_buildSpecItem(label, idValue.toString()));
+        }
+        // If it's an unresolved UUID, skip it (will be shown when resolved)
+      }
+    }
+
+    return specs;
+  }
+
   List<Widget> _buildProductDetailsSpecs(dynamic productDetails) {
     final List<Widget> specs = [];
     final Map<String, dynamic>? details = _parseJsonB(productDetails);
@@ -734,6 +877,15 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
     details.forEach((key, value) {
       final keyLower = key.toLowerCase();
       
+      // Skip core specs - they're displayed separately in correct order
+      if (keyLower == 'material_id' || keyLower == 'material' ||
+          keyLower == 'finish_id' || keyLower == 'finish' ||
+          keyLower == 'fabric_id' || keyLower == 'fabric' ||
+          keyLower == 'add_on_ids' || keyLower == 'add_on_id' || 
+          keyLower == 'add_ons' || keyLower == 'add_on') {
+        return; // Skip - handled by _buildProductDetailsCoreSpecs
+      }
+      
       // Skip ID fields if we have the text version
       if (textFieldsFound.contains('finish') && keyLower == 'finish_id') {
         return; // Skip finish_id if finish exists
@@ -754,45 +906,26 @@ class _FurnitureDetailScreenState extends State<FurnitureDetailScreen> {
         String? label;
         String displayValue;
         
-        // Handle special ID fields
+        // Handle special ID fields (material_id, finish_id, fabric_id, add_on_ids)
         if (specialIdFields.containsKey(keyLower)) {
           label = specialIdFields[keyLower];
           
-          // Check if we have a resolved name for this ID
+          // Check if we have a resolved name for this ID field
           if (_resolvedNames.containsKey(keyLower)) {
             displayValue = _resolvedNames[keyLower]!;
           }
-          // If it's a UUID, try to use resolved name
+          // If it's a UUID, skip showing it (we should have resolved it, but if not, skip it)
           else if (_isUuid(value)) {
-            // Check if we resolved this specific ID
-            final resolvedKey = '${keyLower}_${value.toString()}';
-            if (_resolvedNames.containsKey(resolvedKey)) {
-              displayValue = _resolvedNames[resolvedKey]!;
-            } else {
-              // For now, show the UUID with a note that it needs resolution
-              // This helps debug what's in the data
-              debugPrint('Unresolved UUID for $keyLower: $value - showing as-is for now');
-              displayValue = value.toString(); // Show UUID temporarily for debugging
-              // TODO: Remove this once ID resolution is complete
-            }
+            // Skip showing UUID if not resolved - it means resolution failed or is pending
+            return; // Don't show unresolved UUIDs
           }
-          // If it's a list of UUIDs
+          // If it's a list of UUIDs (like add_on_ids)
           else if (_isUuidList(value)) {
-            // Try to resolve each ID
-            final List<String> resolvedNames = [];
-            for (var id in (value as List)) {
-              final resolvedKey = '${keyLower}_${id.toString()}';
-              if (_resolvedNames.containsKey(resolvedKey)) {
-                resolvedNames.add(_resolvedNames[resolvedKey]!);
-              } else {
-                // Add UUID if not resolved (for debugging)
-                resolvedNames.add(id.toString());
-              }
-            }
-            if (resolvedNames.isNotEmpty) {
-              displayValue = resolvedNames.join(', ');
+            // Check if we resolved the list as a whole (stored as comma-separated string)
+            if (_resolvedNames.containsKey(keyLower)) {
+              displayValue = _resolvedNames[keyLower]!;
             } else {
-              // Skip if list is empty
+              // Skip if not resolved
               return;
             }
           }

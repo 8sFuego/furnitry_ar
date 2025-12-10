@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:email_validator/email_validator.dart';
 import '../services/auth_service.dart';
+import '../services/user_service.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
+import 'delivery_driver/delivery_driver_home_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,6 +19,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _authService = AuthService();
+  final _userService = UserService();
   bool _isLoading = false;
   bool _obscurePassword = true;
 
@@ -43,10 +47,37 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (mounted) {
         // Small delay to ensure session is fully established
-        await Future.delayed(const Duration(milliseconds: 100));
+        await Future.delayed(const Duration(milliseconds: 300));
         
-        // Navigate to home screen after successful login
-        Navigator.of(context).pushReplacementNamed('/home');
+        // Check user role and navigate to appropriate dashboard
+        try {
+          final role = await _userService.getCurrentUserRole();
+          
+          if (mounted) {
+            switch (role) {
+              case 'delivery_driver':
+                // Navigate to delivery driver dashboard
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (context) => const DeliveryDriverHomeScreen(),
+                  ),
+                  (route) => false,
+                );
+                break;
+              case 'customer':
+              default:
+                // Navigate to customer home screen
+                Navigator.of(context).pushReplacementNamed('/home');
+                break;
+            }
+          }
+        } catch (e) {
+          debugPrint('Error getting user role after login: $e');
+          // Fallback to customer home if role check fails
+          if (mounted) {
+            Navigator.of(context).pushReplacementNamed('/home');
+          }
+        }
       }
     } catch (e) {
       if (mounted) {

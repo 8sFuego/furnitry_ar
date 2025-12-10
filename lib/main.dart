@@ -55,11 +55,12 @@ void main() async {
   }
 
   // Route to web app (admin/roles) or mobile app (customers)
-  // Initialize Supabase AFTER runApp() to ensure plugins are registered
+  // Initialize Supabase BEFORE runApp() for web (no native plugins needed)
+  // For mobile, initialize after runApp() to ensure plugins are registered
   if (kIsWeb) {
+    // Initialize Supabase for web BEFORE running the app
+    await _initializeSupabase();
     runApp(const AdminWebApp());
-    // Initialize Supabase for web (no native plugins needed)
-    _initializeSupabase();
   } else {
     runApp(const CustomerMobileApp());
     // Initialize Supabase for mobile after a short delay to let plugins register
@@ -262,8 +263,83 @@ class _CustomerMobileAppState extends State<CustomerMobileApp> {
           return AddressFormScreen(address: address);
         },
         '/profile': (context) => const ProfileManagementScreen(),
+        
+        // Delivery Driver routes (for mobile app)
+        '/delivery-driver/assignments': (context) =>
+            const DeliveryAssignmentsListScreen(),
+        '/delivery-driver/update-status': (context) =>
+            const DeliveryAssignmentsListScreen(), // Redirects to assignments list
+        '/delivery-driver/proof': (context) =>
+            const DeliveryProofScreen(),
       },
     );
+  }
+}
+
+// Mobile Role-Based Home - Routes users to appropriate dashboard based on role
+class MobileRoleBasedHome extends StatefulWidget {
+  const MobileRoleBasedHome({super.key});
+
+  @override
+  State<MobileRoleBasedHome> createState() => _MobileRoleBasedHomeState();
+}
+
+class _MobileRoleBasedHomeState extends State<MobileRoleBasedHome> {
+  final _userService = UserService();
+  bool _isCheckingRole = true;
+  String? _userRole;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkUserRole();
+  }
+
+  Future<void> _checkUserRole() async {
+    try {
+      final role = await _userService.getCurrentUserRole();
+      if (mounted) {
+        setState(() {
+          _userRole = role;
+          _isCheckingRole = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error checking user role: $e');
+      if (mounted) {
+        setState(() {
+          _isCheckingRole = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isCheckingRole) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text('Loading...', style: Theme.of(context).textTheme.bodyLarge),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Route to appropriate home screen based on role
+    switch (_userRole) {
+      case 'delivery_driver':
+        return const DeliveryDriverHomeScreen();
+      case 'customer':
+      default:
+        return const HomeScreen();
+    }
   }
 }
 
@@ -328,7 +404,8 @@ class _CustomerAuthWrapperState extends State<CustomerAuthWrapper> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isCheckingSession || !_isSupabaseReady || _authService == null) {
+    final bool isNotReady = _isCheckingSession || !_isSupabaseReady || _authService == null;
+    if (isNotReady) {
       return Scaffold(
         backgroundColor: Colors.white,
         body: Center(
@@ -344,10 +421,11 @@ class _CustomerAuthWrapperState extends State<CustomerAuthWrapper> {
       );
     }
 
-    // Check if user is already logged in - show home screen
+    // Check if user is already logged in - route based on role
     try {
-      if (_authService!.isLoggedIn) {
-        return const HomeScreen();
+      final bool isLoggedIn = _authService!.isLoggedIn;
+      if (isLoggedIn) {
+        return const MobileRoleBasedHome();
       }
     } catch (e) {
       debugPrint('Error checking login status: $e');
@@ -372,6 +450,7 @@ class _WebAuthWrapperState extends State<WebAuthWrapper> {
   final _userService = UserService();
   bool _isChecking = true;
   String? _userRole;
+  bool _isSupabaseReady = false;
 
   @override
   void initState() {
@@ -380,45 +459,98 @@ class _WebAuthWrapperState extends State<WebAuthWrapper> {
   }
 
   Future<void> _checkUserRole() async {
-    final currentUser = Supabase.instance.client.auth.currentUser;
-    if (currentUser != null) {
-      final role = await _userService.getCurrentUserRole();
+    // Wait for Supabase to be initialized
+    await _waitForSupabase();
+
+    if (mounted) {
+      try {
+        final currentUser = Supabase.instance.client.auth.currentUser;
+        if (currentUser != null) {
+          final role = await _userService.getCurrentUserRole();
+          setState(() {
+            _userRole = role;
+            _isChecking = false;
+          });
+        } else {
+          setState(() {
+            _isChecking = false;
+          });
+        }
+      } catch (e) {
+        debugPrint('Error checking user role: $e');
+        setState(() {
+          _isChecking = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _waitForSupabase() async {
+    const maxWaitTime = Duration(seconds: 10);
+    const checkInterval = Duration(milliseconds: 300);
+    final startTime = DateTime.now();
+
+    while (DateTime.now().difference(startTime) < maxWaitTime) {
+      try {
+        // Try to access Supabase to check if it's initialized
+        final client = Supabase.instance.client;
+        // Try a simple operation to verify it's really ready
+        client.auth.currentSession;
+        if (mounted) {
+          setState(() {
+            _isSupabaseReady = true;
+          });
+        }
+        debugPrint('Supabase is ready in WebAuthWrapper');
+        return;
+      } catch (e) {
+        // Supabase not ready yet, wait and retry
+        await Future.delayed(checkInterval);
+      }
+    }
+
+    // If we get here, Supabase didn't initialize in time
+    debugPrint(
+      'Warning: Supabase not initialized after waiting ${maxWaitTime.inSeconds} seconds in WebAuthWrapper',
+    );
+    // Continue anyway - will show login screen
+    if (mounted) {
       setState(() {
-        _userRole = role;
-        _isChecking = false;
-      });
-    } else {
-      setState(() {
-        _isChecking = false;
+        _isSupabaseReady = true;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isChecking) {
+    if (_isChecking || !_isSupabaseReady) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final currentUser = Supabase.instance.client.auth.currentUser;
-    if (currentUser != null && _userRole != null) {
-      // Route to appropriate home screen based on role
-      switch (_userRole) {
-        case 'admin':
-        case 'super_admin':
-          return const AdminHomeScreen();
-        case 'quality_controller':
-          return const QualityControllerHomeScreen();
-        case 'production_team':
-          return const ProductionHomeScreen();
-        case 'delivery_driver':
-          return const DeliveryDriverHomeScreen();
-        default:
-          // Unknown role, show login
-          return const AdminLoginScreen();
+    try {
+      final currentUser = Supabase.instance.client.auth.currentUser;
+      if (currentUser != null && _userRole != null) {
+        // Route to appropriate home screen based on role
+        switch (_userRole) {
+          case 'admin':
+          case 'super_admin':
+            return const AdminHomeScreen();
+          case 'quality_controller':
+            return const QualityControllerHomeScreen();
+          case 'production_team':
+            return const ProductionHomeScreen();
+          case 'delivery_driver':
+            return const DeliveryDriverHomeScreen();
+          default:
+            // Unknown role, show login
+            return const AdminLoginScreen();
+        }
       }
+      return const AdminLoginScreen();
+    } catch (e) {
+      debugPrint('Error accessing Supabase in WebAuthWrapper build: $e');
+      return const AdminLoginScreen();
     }
-    return const AdminLoginScreen();
   }
 }
 
@@ -473,7 +605,12 @@ class AdminWebApp extends StatelessWidget {
         '/admin/custom-designs': (context) =>
             const CustomDesignsManagementScreen(),
 
-        '/admin/orders': (context) => const OrdersManagementScreen(),
+        '/admin/orders': (context) {
+          final args = ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>?;
+          return OrdersManagementScreen(
+            initialStatusFilter: args?['status'],
+          );
+        },
 
         '/admin/payments': (context) => const PaymentsManagementScreen(),
 

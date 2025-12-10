@@ -39,8 +39,10 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
       _error = null;
     });
     try {
+      // Only show items that need to be processed (exclude approved/passed)
+      // Once approved, items should not appear in the update dropdown
       final items = await _qualityService.getQualityItems(
-        allowedStatuses: const ['pending', 'in_progress', 'failed', 'approved', 'passed'],
+        allowedStatuses: const ['pending', 'in_progress', 'failed'],
       );
       if (mounted) {
         setState(() {
@@ -50,7 +52,12 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
               (item) => item['id'] == _selectedItemId,
               orElse: () => <String, dynamic>{},
             );
-            _selectedStatus = match.isEmpty ? null : match['status'] as String?;
+            if (match.isNotEmpty) {
+              final workflowStatus = match['status'] as String? ?? '';
+              _selectedStatus = _mapWorkflowStatusToOldStatus(workflowStatus);
+            } else {
+              _selectedStatus = null;
+            }
           }
         });
       }
@@ -78,9 +85,10 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
     setState(() => _isUpdating = true);
 
     try {
+      // Service expects old status format and will map it internally
       await _qualityService.updateQualityStatus(
         qualityCheckId: _selectedItemId!,
-        status: _selectedStatus!,
+        status: _selectedStatus!, // Pass old format: 'approved', 'failed', 'in_progress', 'pending'
         notes: _notesController.text.trim().isEmpty
             ? null
             : _notesController.text.trim(),
@@ -232,7 +240,9 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
                           (item) => item['id'] == value,
                           orElse: () => <String, dynamic>{},
                         );
-                        _selectedStatus = match['status'] as String?;
+                        // Map workflow status to old status for dropdown
+                        final workflowStatus = match['status'] as String? ?? '';
+                        _selectedStatus = _mapWorkflowStatusToOldStatus(workflowStatus);
                       });
                     },
             ),
@@ -323,6 +333,25 @@ class _QualityStatusUpdateScreenState extends State<QualityStatusUpdateScreen> {
         return 'In Progress';
       default:
         return 'Pending';
+    }
+  }
+
+  /// Map workflow status to old status format for dropdown compatibility
+  /// The dropdown uses old status values ('pending', 'in_progress', 'approved', 'failed')
+  /// but the database uses workflow statuses ('quality_check', 'qc_approved', 'qc_failed')
+  String? _mapWorkflowStatusToOldStatus(String workflowStatus) {
+    switch (workflowStatus) {
+      case 'quality_check':
+        return 'in_progress'; // Items in QC are shown as 'in_progress' in dropdown
+      case 'qc_failed':
+        return 'failed';
+      case 'qc_approved':
+        return 'approved';
+      case 'pending_approval':
+      case 'approved':
+        return 'pending';
+      default:
+        return 'pending';
     }
   }
 }

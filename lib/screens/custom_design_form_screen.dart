@@ -5,6 +5,7 @@ import '../services/customer_materials_service.dart';
 import '../services/customer_finishes_service.dart';
 import '../services/customer_fabrics_service.dart';
 import '../services/customer_add_ons_service.dart';
+import '../services/custom_design_price_calculator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 
@@ -49,9 +50,20 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
   String? _selectedFabricId;
   List<String> _selectedAddOnIds = [];
 
+  // Custom input options
+  bool _useCustomMaterial = false;
+  bool _useCustomFinish = false;
+  bool _useCustomFabric = false;
+  final _customMaterialTextController = TextEditingController();
+  final _customFinishTextController = TextEditingController();
+  final _customFabricTextController = TextEditingController();
+  File? _customMaterialImage;
+  File? _customFinishImage;
+  File? _customFabricImage;
+
   // Data lists
   List<Map<String, dynamic>> _materials = [];
-  List<Map<String, dynamic>> _finishes = [];
+ List<Map<String, dynamic>> _finishes = [];
   List<Map<String, dynamic>> _fabrics = [];
   List<Map<String, dynamic>> _addOns = [];
 
@@ -62,6 +74,9 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
   // Images
   List<File> _selectedImages = [];
   List<String> _uploadedImageUrls = [];
+  
+  // Estimated price
+  double? _estimatedPrice;
 
   final List<String> _furnitureTypes = [
     'chair',
@@ -77,6 +92,73 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
     return ['chair', 'bed', 'bench'].contains(_selectedFurnitureType);
   }
 
+  // Calculate estimated price based on current inputs
+  void _calculateEstimatedPrice() {
+    final width = double.tryParse(_widthController.text.trim());
+    final height = double.tryParse(_heightController.text.trim());
+    final depth = double.tryParse(_depthController.text.trim());
+
+    // Get material type
+    String? materialType;
+    if (_selectedMaterialId != null) {
+      final material = _materials.firstWhere(
+        (m) => m['id'] == _selectedMaterialId,
+        orElse: () => <String, dynamic>{},
+      );
+      materialType = material['type'] as String?;
+    }
+
+    // Get finish type
+    String? finishType;
+    if (_selectedFinishId != null) {
+      final finish = _finishes.firstWhere(
+        (f) => f['id'] == _selectedFinishId,
+        orElse: () => <String, dynamic>{},
+      );
+      finishType = finish['finish_type'] as String?;
+    }
+
+    // Get fabric type
+    String? fabricType;
+    if (_selectedFabricId != null) {
+      final fabric = _fabrics.firstWhere(
+        (f) => f['id'] == _selectedFabricId,
+        orElse: () => <String, dynamic>{},
+      );
+      fabricType = fabric['type'] as String?;
+    }
+
+    // Get add-on prices
+    List<double> addOnPrices = [];
+    for (String addOnId in _selectedAddOnIds) {
+      final addOn = _addOns.firstWhere(
+        (a) => a['id'] == addOnId,
+        orElse: () => <String, dynamic>{},
+      );
+      final price = addOn['price'] as num?;
+      if (price != null) {
+        addOnPrices.add(price.toDouble());
+      }
+    }
+
+    // Calculate estimated price
+    final estimatedPrice = CustomDesignPriceCalculator.calculateEstimatedPrice(
+      width: width,
+      height: height,
+      depth: depth,
+      unit: _selectedUnit,
+      furnitureType: _selectedFurnitureType,
+      materialType: materialType,
+      finishType: finishType,
+      fabricType: fabricType,
+      addOnPrices: addOnPrices,
+    );
+
+    setState(() {
+      _estimatedPrice = estimatedPrice;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -84,6 +166,11 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
     if (widget.existingDesign != null) {
       _loadExistingDesign();
     }
+    
+    // Add listeners to dimension fields for real-time price calculation
+    _widthController.addListener(_calculateEstimatedPrice);
+    _heightController.addListener(_calculateEstimatedPrice);
+    _depthController.addListener(_calculateEstimatedPrice);
   }
 
   @override
@@ -94,6 +181,9 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
     _heightController.dispose();
     _depthController.dispose();
     _notesController.dispose();
+    _customMaterialTextController.dispose();
+    _customFinishTextController.dispose();
+    _customFabricTextController.dispose();
     super.dispose();
   }
 
@@ -247,6 +337,44 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
     if (designFiles != null) {
       _uploadedImageUrls = designFiles.cast<String>();
     }
+    
+    // Calculate estimated price after loading existing design
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _calculateEstimatedPrice();
+    });
+  }
+
+  Future<void> _pickCustomImage(String type) async {
+    try {
+      final pickedFile = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (pickedFile != null) {
+        setState(() {
+          switch (type) {
+            case 'material':
+              _customMaterialImage = File(pickedFile.path);
+              break;
+            case 'finish':
+              _customFinishImage = File(pickedFile.path);
+              break;
+            case 'fabric':
+              _customFabricImage = File(pickedFile.path);
+              break;
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error picking image: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _pickImages() async {
@@ -337,6 +465,33 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
         await _uploadImages();
       }
 
+      // Upload custom images if they exist
+      String? customMaterialImageUrl;
+      String? customFinishImageUrl;
+      String? customFabricImageUrl;
+
+      if (_customMaterialImage != null) {
+        customMaterialImageUrl = await _storageService.uploadImage(
+          imageFile: _customMaterialImage!,
+          bucketName: 'custom-designs',
+          folder: 'custom_materials',
+        );
+      }
+      if (_customFinishImage != null) {
+        customFinishImageUrl = await _storageService.uploadImage(
+          imageFile: _customFinishImage!,
+          bucketName: 'custom-designs',
+          folder: 'custom_finishes',
+        );
+      }
+      if (_customFabricImage != null) {
+        customFabricImageUrl = await _storageService.uploadImage(
+          imageFile: _customFabricImage!,
+          bucketName: 'custom-designs',
+          folder: 'custom_fabrics',
+        );
+      }
+
       // Prepare specifications
       final specifications = <String, dynamic>{};
       if (_selectedFurnitureType != null) {
@@ -369,15 +524,37 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
       if (width.isNotEmpty || height.isNotEmpty || depth.isNotEmpty) {
         specifications['unit'] = _selectedUnit;
       }
-      if (_selectedMaterialId != null) {
+      
+      // Material - either predefined or custom
+      if (_useCustomMaterial) {
+        specifications['custom_material'] = {
+          'description': _customMaterialTextController.text.trim(),
+          if (customMaterialImageUrl != null) 'image_url': customMaterialImageUrl,
+        };
+      } else if (_selectedMaterialId != null) {
         specifications['material_id'] = _selectedMaterialId;
       }
-      if (_selectedFinishId != null) {
+      
+      // Finish - either predefined or custom
+      if (_useCustomFinish) {
+        specifications['custom_finish'] = {
+          'description': _customFinishTextController.text.trim(),
+          if (customFinishImageUrl != null) 'image_url': customFinishImageUrl,
+        };
+      } else if (_selectedFinishId != null) {
         specifications['finish_id'] = _selectedFinishId;
       }
-      if (_selectedFabricId != null && _needsFabrics) {
+      
+      // Fabric - either predefined or custom
+      if (_useCustomFabric) {
+        specifications['custom_fabric'] = {
+          'description': _customFabricTextController.text.trim(),
+          if (customFabricImageUrl != null) 'image_url': customFabricImageUrl,
+        };
+      } else if (_selectedFabricId != null && _needsFabrics) {
         specifications['fabric_id'] = _selectedFabricId;
       }
+      
       if (_selectedAddOnIds.isNotEmpty) {
         specifications['add_on_ids'] = _selectedAddOnIds;
       }
@@ -407,7 +584,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
           Navigator.of(context).pop(true);
         }
       } else {
-        // Create new design
+        // Create new design with estimated price
         await _customDesignService.submitCustomDesign(
           title: _titleController.text.trim(),
           description: _descriptionController.text.trim().isEmpty
@@ -415,6 +592,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
               : _descriptionController.text.trim(),
           designFileUrls: _uploadedImageUrls.isEmpty ? null : _uploadedImageUrls,
           specifications: specifications.isEmpty ? null : specifications,
+          estimatedPrice: _estimatedPrice,
         );
 
         if (mounted) {
@@ -584,6 +762,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                   if (value != null) {
                     _loadAddOnsForFurnitureType(value);
                   }
+                  _calculateEstimatedPrice();
                 },
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -627,6 +806,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                     setState(() {
                       _selectedUnit = value;
                     });
+                    _calculateEstimatedPrice();
                   }
                 },
               ),
@@ -657,6 +837,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                         }
                         return null;
                       },
+                      onChanged: (_) => _calculateEstimatedPrice(),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -681,6 +862,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                         }
                         return null;
                       },
+                      onChanged: (_) => _calculateEstimatedPrice(),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -705,66 +887,236 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                         }
                         return null;
                       },
+                      onChanged: (_) => _calculateEstimatedPrice(),
                     ),
                   ),
                 ],
               ),
 
+              // Estimated Price Display
+              if (_estimatedPrice != null && 
+                  _widthController.text.trim().isNotEmpty &&
+                  _heightController.text.trim().isNotEmpty &&
+                  _depthController.text.trim().isNotEmpty &&
+                  _selectedFurnitureType != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.green.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.green.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.calculate, color: Colors.green.shade700, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Estimated Price',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Colors.green.shade700,
+                              fontSize: 16,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '₱${_estimatedPrice!.toStringAsFixed(2)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.green.shade900,
+                          fontSize: 24,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'This is an estimated price based on your specifications. Final price may vary after review.',
+                        style: TextStyle(
+                          color: Colors.green.shade800,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
               const SizedBox(height: 16),
 
               // Material Selection
-              if (_materials.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  value: _selectedMaterialId,
-                  decoration: InputDecoration(
-                    labelText: 'Material (optional)',
-                    hintText: 'Select material',
-                    prefixIcon: const Icon(Icons.construction),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+              if (_materials.isNotEmpty) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Material (optional)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    filled: true,
-                  ),
-                  items: [
-                    const DropdownMenuItem<String>(
-                      value: null,
-                      child: Text('None selected'),
+                    TextButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _useCustomMaterial = !_useCustomMaterial;
+                          if (_useCustomMaterial) {
+                            _selectedMaterialId = null;
+                            _selectedFinishId = null;
+                          }
+                        });
+                      },
+                      icon: Icon(_useCustomMaterial ? Icons.close : Icons.add),
+                      label: Text(_useCustomMaterial ? 'Use Predefined' : 'Use Custom'),
                     ),
-                    ..._materials.map((material) {
-                      return DropdownMenuItem(
-                        value: material['id'],
-                        child: Text('${material['name']} (${material['type']})'),
-                      );
-                    }),
                   ],
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedMaterialId = value;
-                      _selectedFinishId = null; // Reset finish when material changes
-                    });
-                    _loadFinishesForMaterial(value);
-                  },
                 ),
-
-              // Finish Selection (only if material is selected)
-              if (_selectedMaterialId != null && _finishes.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  value: _selectedFinishId,
-                  decoration: InputDecoration(
-                    labelText: 'Finish (optional)',
-                    hintText: 'Select finish',
-                    prefixIcon: const Icon(Icons.format_paint),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+                const SizedBox(height: 8),
+                if (!_useCustomMaterial)
+                  DropdownButtonFormField<String>(
+                    value: _selectedMaterialId,
+                    decoration: InputDecoration(
+                      hintText: 'Select material',
+                      prefixIcon: const Icon(Icons.construction),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      filled: true,
                     ),
-                    filled: true,
+                    items: [
+                      const DropdownMenuItem<String>(
+                        value: null,
+                        child: Text('None selected'),
+                      ),
+                      ..._materials.map((material) {
+                        return DropdownMenuItem(
+                          value: material['id'],
+                          child: Text('${material['name']} (${material['type']})'),
+                        );
+                      }),
+                    ],
+                    onChanged: (value) {
+                      setState(() {
+                        _selectedMaterialId = value;
+                        _selectedFinishId = null; // Reset finish when material changes
+                      });
+                      _loadFinishesForMaterial(value);
+                      _calculateEstimatedPrice();
+                    },
+                  )
+                else ...[
+                  TextFormField(
+                    controller: _customMaterialTextController,
+                    decoration: InputDecoration(
+                      labelText: 'Custom Material Description',
+                      hintText: 'Describe your material (e.g., "Oak wood with natural grain")',
+                      prefixIcon: const Icon(Icons.edit),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      filled: true,
+                    ),
+                    maxLines: 2,
                   ),
-                  items: [
-                    const DropdownMenuItem<String>(
-                      value: null,
-                      child: Text('None selected'),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickCustomImage('material'),
+                          icon: const Icon(Icons.photo_library),
+                          label: const Text('Upload Image'),
+                        ),
+                      ),
+                      if (_customMaterialImage != null) ...[
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 80,
+                          height: 80,
+                          child: Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.file(
+                                  _customMaterialImage!,
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                right: 4,
+                                child: CircleAvatar(
+                                  radius: 12,
+                                  backgroundColor: Colors.red,
+                                  child: IconButton(
+                                    padding: EdgeInsets.zero,
+                                    iconSize: 16,
+                                    icon: const Icon(Icons.close, color: Colors.white),
+                                    onPressed: () {
+                                      setState(() => _customMaterialImage = null);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ],
+
+              // Finish Selection (only if material is selected or custom material)
+              if ((_selectedMaterialId != null || _useCustomMaterial) && _finishes.isNotEmpty && !_useCustomMaterial) ...[
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Finish (optional)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
+                    TextButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _useCustomFinish = !_useCustomFinish;
+                          if (_useCustomFinish) {
+                            _selectedFinishId = null;
+                          }
+                        });
+                      },
+                      icon: Icon(_useCustomFinish ? Icons.close : Icons.add),
+                      label: Text(_useCustomFinish ? 'Use Predefined' : 'Use Custom'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (!_useCustomFinish)
+                  DropdownButtonFormField<String>(
+                    value: _selectedFinishId,
+                    decoration: InputDecoration(
+                      hintText: 'Select finish',
+                      prefixIcon: const Icon(Icons.format_paint),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      filled: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem<String>(
+                        value: null,
+                        child: Text('None selected'),
+                      ),
                     ..._finishes.map((finish) {
                       final material = finish['materials'] as Map<String, dynamic>?;
                       final materialName = material?['name'] ?? '';
@@ -773,47 +1125,200 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                         child: Text('${finish['name']}${materialName.isNotEmpty ? ' ($materialName)' : ''}'),
                       );
                     }),
-                  ],
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedFinishId = value;
-                    });
-                  },
-                ),
+                    ],
+                    onChanged: (value) {
+                      setState(() {
+                        _selectedFinishId = value;
+                      });
+                      _calculateEstimatedPrice();
+                    },
+                  )
+                else ...[
+                  TextFormField(
+                    controller: _customFinishTextController,
+                    decoration: InputDecoration(
+                      labelText: 'Custom Finish Description',
+                      hintText: 'Describe your finish (e.g., "Matte black powder coating")',
+                      prefixIcon: const Icon(Icons.edit),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      filled: true,
+                    ),
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickCustomImage('finish'),
+                          icon: const Icon(Icons.photo_library),
+                          label: const Text('Upload Image'),
+                        ),
+                      ),
+                      if (_customFinishImage != null) ...[
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 80,
+                          height: 80,
+                          child: Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.file(
+                                  _customFinishImage!,
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                right: 4,
+                                child: CircleAvatar(
+                                  radius: 12,
+                                  backgroundColor: Colors.red,
+                                  child: IconButton(
+                                    padding: EdgeInsets.zero,
+                                    iconSize: 16,
+                                    icon: const Icon(Icons.close, color: Colors.white),
+                                    onPressed: () {
+                                      setState(() => _customFinishImage = null);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ],
 
               // Fabric Selection (only for upholstered furniture)
               if (_needsFabrics && _fabrics.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  value: _selectedFabricId,
-                  decoration: InputDecoration(
-                    labelText: 'Fabric (optional)',
-                    hintText: 'Select fabric',
-                    prefixIcon: const Icon(Icons.checkroom),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Fabric (optional)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    filled: true,
-                  ),
-                  items: [
-                    const DropdownMenuItem<String>(
-                      value: null,
-                      child: Text('None selected'),
+                    TextButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _useCustomFabric = !_useCustomFabric;
+                          if (_useCustomFabric) {
+                            _selectedFabricId = null;
+                          }
+                        });
+                      },
+                      icon: Icon(_useCustomFabric ? Icons.close : Icons.add),
+                      label: Text(_useCustomFabric ? 'Use Predefined' : 'Use Custom'),
                     ),
-                    ..._fabrics.map((fabric) {
-                      return DropdownMenuItem(
-                        value: fabric['id'],
-                        child: Text('${fabric['name']}${fabric['color'] != null ? ' (${fabric['color']})' : ''}'),
-                      );
-                    }),
                   ],
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedFabricId = value;
-                    });
-                  },
                 ),
+                const SizedBox(height: 8),
+                if (!_useCustomFabric)
+                  DropdownButtonFormField<String>(
+                    value: _selectedFabricId,
+                    decoration: InputDecoration(
+                      hintText: 'Select fabric',
+                      prefixIcon: const Icon(Icons.checkroom),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      filled: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem<String>(
+                        value: null,
+                        child: Text('None selected'),
+                      ),
+                      ..._fabrics.map((fabric) {
+                        return DropdownMenuItem(
+                          value: fabric['id'],
+                          child: Text('${fabric['name']}${fabric['color'] != null ? ' (${fabric['color']})' : ''}'),
+                        );
+                      }),
+                    ],
+                    onChanged: (value) {
+                      setState(() {
+                        _selectedFabricId = value;
+                      });
+                      _calculateEstimatedPrice();
+                    },
+                  )
+                else ...[
+                  TextFormField(
+                    controller: _customFabricTextController,
+                    decoration: InputDecoration(
+                      labelText: 'Custom Fabric Description',
+                      hintText: 'Describe your fabric (e.g., "Navy blue velvet with gold trim")',
+                      prefixIcon: const Icon(Icons.edit),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      filled: true,
+                    ),
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickCustomImage('fabric'),
+                          icon: const Icon(Icons.photo_library),
+                          label: const Text('Upload Image'),
+                        ),
+                      ),
+                      if (_customFabricImage != null) ...[
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 80,
+                          height: 80,
+                          child: Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.file(
+                                  _customFabricImage!,
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                right: 4,
+                                child: CircleAvatar(
+                                  radius: 12,
+                                  backgroundColor: Colors.red,
+                                  child: IconButton(
+                                    padding: EdgeInsets.zero,
+                                    iconSize: 16,
+                                    icon: const Icon(Icons.close, color: Colors.white),
+                                    onPressed: () {
+                                      setState(() => _customFabricImage = null);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ],
 
               // Add-ons Selection (only if furniture type is selected)
@@ -852,6 +1357,7 @@ class _CustomDesignFormScreenState extends State<CustomDesignFormScreen> {
                               _selectedAddOnIds.remove(addOn['id']);
                             }
                           });
+                          _calculateEstimatedPrice();
                         },
                         dense: true,
                       );

@@ -1,7 +1,10 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'custom_design_status_sync_service.dart';
+
 class OrderService {
   final SupabaseClient _supabase = Supabase.instance.client;
+  final CustomDesignStatusSyncService _customDesignSync = CustomDesignStatusSyncService();
 
   // Get current user ID
   String? get currentUserId => _supabase.auth.currentUser?.id;
@@ -119,7 +122,7 @@ class OrderService {
             'requires_customization': requiresCustomization,
             'customization_notes': customizationNotes,
             'requires_production': requiresProduction,
-            'stock_deducted': !requiresProduction,
+            'stock_deducted': false, // Stock will be deducted when payment is submitted/paid
             'production_status': requiresProduction ? 'pending' : 'not_required',
           })
           .select()
@@ -268,24 +271,25 @@ class OrderService {
       final stockAlreadyDeducted = orderRecord['stock_deducted'] == true;
 
       // ignore: avoid_print
-      print('[OrderService] createPayment -> orderId: $orderId | previousStatus: $previousPaymentStatus | amount: $amount');
+      print('[OrderService] createPayment -> orderId: $orderId | previousStatus: $previousPaymentStatus | amount: $amount | stockAlreadyDeducted: $stockAlreadyDeducted');
 
       // Set status to 'submitted' if proof image is provided, otherwise 'pending'
       final paymentStatus = proofImageUrl != null && proofImageUrl.isNotEmpty 
           ? 'submitted' 
           : 'pending';
 
-      final shouldDeductStock = paymentStatus == 'submitted' &&
-          previousPaymentStatus == 'pending' &&
+      // Deduct stock when payment is submitted/paid and stock hasn't been deducted yet
+      // Don't require previousPaymentStatus to be 'pending' - deduct whenever payment becomes submitted/paid
+      final shouldDeductStock = (paymentStatus == 'submitted' || paymentStatus == 'paid') &&
           !stockAlreadyDeducted;
 
       if (shouldDeductStock) {
         // ignore: avoid_print
-        print('[OrderService] createPayment -> triggering stock deduction for order $orderId');
+        print('[OrderService] createPayment -> triggering stock deduction for order $orderId (paymentStatus: $paymentStatus)');
         await _deductStockForOrder(orderId);
       } else {
         // ignore: avoid_print
-        print('[OrderService] createPayment -> stock deduction skipped (paymentStatus: $paymentStatus, previousStatus: $previousPaymentStatus)');
+        print('[OrderService] createPayment -> stock deduction skipped (paymentStatus: $paymentStatus, previousStatus: $previousPaymentStatus, stockAlreadyDeducted: $stockAlreadyDeducted)');
       }
 
       final effectiveTotalAmount = totalOrderAmount ?? orderTotalAmount ?? (amount * installmentMonths);
@@ -410,17 +414,19 @@ class OrderService {
 
       final currentOrderPaymentStatus = orderRecord['payment_status'] as String? ?? 'pending';
       final stockAlreadyDeducted = orderRecord['stock_deducted'] == true;
-      final shouldDeductStock = (status == 'submitted' || status == 'completed') &&
-          currentOrderPaymentStatus == 'pending' &&
+      
+      // Deduct stock when payment status becomes 'submitted' or 'paid' and stock hasn't been deducted yet
+      // Don't require previous status to be 'pending' - deduct whenever payment becomes submitted/paid
+      final shouldDeductStock = (status == 'submitted' || status == 'paid' || status == 'completed') &&
           !stockAlreadyDeducted;
 
       if (shouldDeductStock) {
         // ignore: avoid_print
-        print('[OrderService] updatePaymentStatus -> triggering stock deduction for order $orderId');
+        print('[OrderService] updatePaymentStatus -> triggering stock deduction for order $orderId (status: $status, previousStatus: $currentOrderPaymentStatus)');
         await _deductStockForOrder(orderId);
       } else {
         // ignore: avoid_print
-        print('[OrderService] updatePaymentStatus -> stock deduction skipped (order payment status: $currentOrderPaymentStatus)');
+        print('[OrderService] updatePaymentStatus -> stock deduction skipped (status: $status, previousStatus: $currentOrderPaymentStatus, stockAlreadyDeducted: $stockAlreadyDeducted)');
       }
 
       await _supabase
@@ -524,6 +530,87 @@ class OrderService {
           .order('installment_number', ascending: true);
 
       return List<Map<String, dynamic>>.from(installments);
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Get delivery assignment with proof of delivery for an order
+  Future<Map<String, dynamic>?> getDeliveryAssignment(String orderId) async {
+    if (currentUserId == null) {
+      throw Exception('User not authenticated');
+    }
+
+    try {
+      // Verify the order belongs to the customer
+      final order = await _supabase
+          .from('orders')
+          .select('id, customer_id')
+          .eq('id', orderId)
+          .eq('customer_id', currentUserId!)
+          .maybeSingle();
+
+      if (order == null) {
+        throw Exception('Order not found or access denied');
+      }
+
+      // Get delivery assignment for this order
+      final assignment = await _supabase
+          .from('delivery_assignments')
+          .select('''
+            *,
+            users!delivery_assignments_driver_id_fkey(
+              id,
+              full_name,
+              phone_number
+            )
+          ''')
+          .eq('order_id', orderId)
+          .maybeSingle();
+
+      return assignment;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // Mark order as complete (customer confirms delivery)
+  Future<void> markOrderAsComplete(String orderId) async {
+    if (currentUserId == null) {
+      throw Exception('User not authenticated');
+    }
+
+    try {
+      // Verify the order belongs to the customer and is in 'delivered' status
+      final order = await _supabase
+          .from('orders')
+          .select('id, customer_id, status')
+          .eq('id', orderId)
+          .eq('customer_id', currentUserId!)
+          .maybeSingle();
+
+      if (order == null) {
+        throw Exception('Order not found or access denied');
+      }
+
+      final currentStatus = order['status'] as String?;
+      if (currentStatus != 'delivered') {
+        throw Exception('Order must be in "delivered" status before marking as complete');
+      }
+
+      // Update order status to 'completed'
+      final now = DateTime.now().toIso8601String();
+      await _supabase
+          .from('orders')
+          .update({
+            'status': 'completed',
+            'updated_at': now,
+          })
+          .eq('id', orderId)
+          .eq('customer_id', currentUserId!);
+      
+      // Sync custom design status when order is completed
+      await _customDesignSync.syncWhenOrderCompleted(orderId);
     } catch (e) {
       rethrow;
     }

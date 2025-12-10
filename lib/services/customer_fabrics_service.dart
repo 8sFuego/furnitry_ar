@@ -18,5 +18,21 @@ class CustomerFabricsService {
       throw Exception('Failed to fetch fabrics: $e');
     }
   }
+
+  // Get fabric by ID (public read access)
+  Future<Map<String, dynamic>?> getFabricById(String fabricId) async {
+    try {
+      final fabric = await _supabase
+          .from('fabrics')
+          .select()
+          .eq('id', fabricId)
+          .eq('is_active', true)
+          .maybeSingle();
+
+      return fabric;
+    } catch (e) {
+      return null;
+    }
+  }
 }
 

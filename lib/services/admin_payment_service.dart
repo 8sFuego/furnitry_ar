@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AdminPaymentService {
   final SupabaseClient _supabase = Supabase.instance.client;
+  
+  void _log(String message) => debugPrint('[AdminPaymentService] $message');
 
   // Get all payments with optional filters
   Future<List<Map<String, dynamic>>> getAllPayments({
@@ -12,6 +15,7 @@ class AdminPaymentService {
     String? searchQuery,
   }) async {
     try {
+      _log('Loading payments - status: $status, method: $paymentMethod, search: $searchQuery');
       var query = _supabase
           .from('payments')
           .select('''
@@ -22,7 +26,8 @@ class AdminPaymentService {
               customer_id,
               users!orders_customer_id_fkey(full_name, email)
             ),
-            custom_designs!payments_custom_design_id_fkey(title, estimated_price, final_price)
+            custom_designs!payments_custom_design_id_fkey(title, estimated_price, final_price),
+            payment_installments(*)
           ''');
 
       if (status != null) {
@@ -41,17 +46,72 @@ class AdminPaymentService {
         query = query.lte('created_at', endDate.toIso8601String());
       }
 
+      // Fetch all payments first (no server-side search filtering to avoid PostgREST issues)
+      // All search filtering will be done client-side
+      final payments = await query.order('created_at', ascending: false);
+      List<Map<String, dynamic>> filteredPayments = List<Map<String, dynamic>>.from(payments);
+
+      // Filter by search query on client side (handles all fields including joined ones)
       if (searchQuery != null && searchQuery.isNotEmpty) {
-        // Search in order number, customer name, email, reference number, or transaction ID
-        query = query.or(
-          'reference_number.ilike.%$searchQuery%,transaction_id.ilike.%$searchQuery%,orders.order_number.ilike.%$searchQuery%,orders.users.full_name.ilike.%$searchQuery%,orders.users.email.ilike.%$searchQuery%',
-        );
+        final queryLower = searchQuery.toLowerCase();
+        _log('Filtering ${filteredPayments.length} payments client-side with query: $queryLower');
+        filteredPayments = filteredPayments.where((payment) {
+          // Check transaction_id
+          final transactionId = payment['transaction_id']?.toString().toLowerCase() ?? '';
+          if (transactionId.contains(queryLower)) return true;
+          
+          // Check reference_number (if column exists)
+          try {
+            final referenceNumber = payment['reference_number']?.toString().toLowerCase() ?? '';
+            if (referenceNumber.isNotEmpty && referenceNumber.contains(queryLower)) return true;
+          } catch (e) {
+            // Column might not exist, ignore
+          }
+          
+          // Check payment_data JSONB for reference_number or other reference fields
+          try {
+            final paymentData = payment['payment_data'] as Map<String, dynamic>?;
+            if (paymentData != null) {
+              final refInData = paymentData['reference_number']?.toString().toLowerCase() ?? 
+                               paymentData['referenceNumber']?.toString().toLowerCase() ??
+                               paymentData['reference']?.toString().toLowerCase() ?? '';
+              if (refInData.isNotEmpty && refInData.contains(queryLower)) return true;
+      }
+          } catch (e) {
+            // Ignore JSONB parsing errors
+          }
+          
+          // Check joined order fields
+          try {
+            final order = payment['orders'] as Map<String, dynamic>?;
+            if (order != null) {
+              final orderNumber = order['order_number']?.toString().toLowerCase() ?? '';
+              if (orderNumber.contains(queryLower)) return true;
+              
+              // Check joined user fields
+              final user = order['users'] as Map<String, dynamic>?;
+              if (user != null) {
+                final customerName = user['full_name']?.toString().toLowerCase() ?? '';
+                final customerEmail = user['email']?.toString().toLowerCase() ?? '';
+                if (customerName.contains(queryLower) || customerEmail.contains(queryLower)) {
+                  return true;
+                }
+              }
+            }
+    } catch (e) {
+            // Ignore errors accessing joined data
+          }
+          
+          return false;
+        }).toList();
+        _log('Filtered to ${filteredPayments.length} payments');
       }
 
-      final payments = await query.order('created_at', ascending: false);
-
-      return List<Map<String, dynamic>>.from(payments);
-    } catch (e) {
+      _log('Loaded ${filteredPayments.length} payments (after filtering)');
+      return filteredPayments;
+    } catch (e, stackTrace) {
+      _log('Error fetching payments: $e');
+      _log('Stack trace: $stackTrace');
       throw Exception('Failed to fetch payments: $e');
     }
   }
@@ -94,7 +154,9 @@ class AdminPaymentService {
       }
 
       return payment;
-    } catch (e) {
+    } catch (e, stackTrace) {
+      _log('Error fetching payment by ID: $e');
+      _log('Stack trace: $stackTrace');
       throw Exception('Failed to fetch payment: $e');
     }
   }
@@ -147,8 +209,11 @@ class AdminPaymentService {
             .eq('id', orderId);
       }
 
+      _log('Created payment: ${payment['id']}');
       return payment;
-    } catch (e) {
+    } catch (e, stackTrace) {
+      _log('Error creating payment: $e');
+      _log('Stack trace: $stackTrace');
       throw Exception('Failed to create payment: $e');
     }
   }
@@ -253,6 +318,11 @@ class AdminPaymentService {
                   .eq('id', paymentId);
               mappedStatus = 'paid';
             }
+            
+            // ✅ NEW: If first installment is paid and order is approved, move to in_production
+            if (installmentStatus == 'paid' && payment['order_id'] != null) {
+              await _checkAndMoveToProduction(payment['order_id'] as String);
+            }
           }
         }
 
@@ -262,8 +332,16 @@ class AdminPaymentService {
             payment['payment_type'] != 'installment') {
           await _markOrderAsFullyPaid(payment['order_id'] as String);
         }
+        
+        // ✅ NEW: If payment is paid and order is approved, move to in_production
+        if (mappedStatus == 'paid' && payment['order_id'] != null) {
+          await _checkAndMoveToProduction(payment['order_id'] as String);
+        }
       }
-    } catch (e) {
+      _log('Updated payment: $paymentId');
+    } catch (e, stackTrace) {
+      _log('Error updating payment: $e');
+      _log('Stack trace: $stackTrace');
       throw Exception('Failed to update payment: $e');
     }
   }
@@ -271,13 +349,17 @@ class AdminPaymentService {
   // Update payment status (simplified method)
   Future<void> updatePaymentStatus(String paymentId, String status) async {
     try {
+      _log('Updating payment status - paymentId: $paymentId, status: $status');
       // Map 'verified' and 'completed' to 'paid' (database constraint only allows: pending, submitted, paid, failed, refunded)
       String mappedStatus = status;
       if (status == 'verified' || status == 'completed') {
         mappedStatus = 'paid';
       }
       await updatePayment(paymentId, paymentStatus: mappedStatus);
-    } catch (e) {
+      _log('Payment status updated successfully');
+    } catch (e, stackTrace) {
+      _log('Error updating payment status: $e');
+      _log('Stack trace: $stackTrace');
       throw Exception('Failed to update payment status: $e');
     }
   }
@@ -320,13 +402,30 @@ class AdminPaymentService {
           .update(updateData)
           .eq('id', installmentId);
 
+      // ✅ NEW: If first installment is paid and order is approved, move to in_production
+      if (installmentStatus == 'paid' && installment['order_id'] != null) {
+        // Check if this is the first installment
+        final installmentDetails = await _supabase
+            .from('payment_installments')
+            .select('installment_number')
+            .eq('id', installmentId)
+            .maybeSingle();
+        
+        if (installmentDetails != null) {
+          final instNumber = installmentDetails['installment_number'] as int?;
+          if (instNumber == 1) {
+            await _checkAndMoveToProduction(installment['order_id'] as String);
+          }
+        }
+      }
+
       // Get all installments for this payment
       final allInstallments = await _supabase
           .from('payment_installments')
           .select('status')
           .eq('payment_id', installment['payment_id']);
 
-      final allPaid = (allInstallments as List).every((inst) => inst['status'] == 'paid');
+      final allPaid = allInstallments.every((inst) => inst['status'] == 'paid');
       
       // Update main payment status based on installment statuses
       String? newPaymentStatus;
@@ -334,12 +433,12 @@ class AdminPaymentService {
         newPaymentStatus = 'paid';
       } else {
         // Check if any installment is failed/overdue
-        final hasFailed = (allInstallments as List).any((inst) => 
+        final hasFailed = allInstallments.any((inst) => 
           inst['status'] == 'overdue' || inst['status'] == 'cancelled'
         );
         if (hasFailed) {
           // Don't automatically set to failed, keep current status unless all are failed
-          final allFailed = (allInstallments as List).every((inst) => 
+          final allFailed = allInstallments.every((inst) => 
             inst['status'] == 'overdue' || inst['status'] == 'cancelled'
           );
           if (allFailed) {
@@ -375,6 +474,81 @@ class AdminPaymentService {
       }
     } catch (e) {
       throw Exception('Failed to update installment status: $e');
+    }
+  }
+
+  // Verify all pending installments for a payment
+  Future<void> verifyAllPendingInstallments(String paymentId) async {
+    try {
+      _log('Verifying all pending installments for payment: $paymentId');
+      
+      // Get all pending installments for this payment
+      final pendingInstallments = await _supabase
+          .from('payment_installments')
+          .select('id, order_id')
+          .eq('payment_id', paymentId)
+          .inFilter('status', ['pending', 'overdue']);
+
+      if (pendingInstallments.isEmpty) {
+        _log('No pending installments found');
+        return;
+      }
+
+      _log('Found ${pendingInstallments.length} pending installments to verify');
+
+      final now = DateTime.now().toIso8601String();
+      
+      // Get first installment to find order_id
+      final firstInstallment = pendingInstallments[0];
+      final orderId = firstInstallment['order_id'];
+
+      // Update all pending installments to paid
+      await _supabase
+          .from('payment_installments')
+          .update({
+            'status': 'paid',
+            'paid_at': now,
+            'updated_at': now,
+          })
+          .eq('payment_id', paymentId)
+          .inFilter('status', ['pending', 'overdue']);
+
+      _log('Updated all pending installments to paid');
+
+      // Get all installments for this payment to check if all are paid
+      final allInstallments = await _supabase
+          .from('payment_installments')
+          .select('status')
+          .eq('payment_id', paymentId);
+
+      final allPaid = (allInstallments as List).every((inst) => inst['status'] == 'paid');
+      
+      // Update main payment status if all installments are paid
+      if (allPaid) {
+        await _supabase
+            .from('payments')
+            .update({
+              'payment_status': 'paid',
+              'paid_at': now,
+              'updated_at': now,
+            })
+            .eq('id', paymentId);
+
+        // Update order payment status
+        await _supabase
+            .from('orders')
+            .update({
+              'payment_status': 'paid',
+              'updated_at': now,
+            })
+            .eq('id', orderId);
+
+        _log('All installments paid - updated payment and order status to paid');
+      }
+    } catch (e, stackTrace) {
+      _log('Error verifying all pending installments: $e');
+      _log('Stack trace: $stackTrace');
+      throw Exception('Failed to verify all pending installments: $e');
     }
   }
 
@@ -479,6 +653,85 @@ class AdminPaymentService {
           'updated_at': now,
         })
         .eq('id', orderId);
+  }
+
+  // ✅ NEW: Check if order should move to in_production when payment is verified
+  Future<void> _checkAndMoveToProduction(String orderId) async {
+    try {
+      _log('Checking if order $orderId should move to in_production');
+      
+      // Get order details
+      final order = await _supabase
+          .from('orders')
+          .select('status, order_type, custom_design_id, requires_production, requires_customization')
+          .eq('id', orderId)
+          .maybeSingle();
+
+      if (order == null) {
+        _log('Order not found: $orderId');
+        return;
+      }
+
+      final orderStatus = order['status'] as String?;
+      final orderType = order['order_type'] as String?;
+      final requiresProduction = order['requires_production'] == true;
+      final isCustomDesign = orderType == 'custom_design';
+
+      // Only move to production if:
+      // 1. Order is a custom design OR requires production
+      // 2. Order status is 'waiting_for_production' (already approved by admin)
+      // 3. Payment is now paid
+      if ((isCustomDesign || requiresProduction) && 
+          orderStatus == 'waiting_for_production') {
+        _log('Moving order $orderId to in_production (payment verified)');
+        
+        final now = DateTime.now().toIso8601String();
+        
+        // Update order status to in_production
+        await _supabase
+            .from('orders')
+            .update({
+              'status': 'in_production',
+              'production_status': 'in_progress',
+              'updated_at': now,
+            })
+            .eq('id', orderId);
+
+        // Update workflow status to in_production if workflow records exist
+        await _supabase
+            .from('order_item_workflow')
+            .update({
+              'status': 'in_production',
+              'production_started_at': now,
+              'updated_at': now,
+            })
+            .eq('order_id', orderId)
+            .eq('status', 'approved');
+
+        // Sync custom design status if it's a custom design order
+        if (isCustomDesign) {
+          final customDesignId = order['custom_design_id'] as String?;
+          if (customDesignId != null) {
+            await _supabase
+                .from('custom_designs')
+                .update({
+                  'status': 'in_production',
+                  'updated_at': now,
+                })
+                .eq('id', customDesignId);
+            _log('Updated custom design $customDesignId status to in_production');
+          }
+        }
+
+        _log('Successfully moved order $orderId to in_production');
+      } else {
+        _log('Order $orderId does not meet criteria for auto-production (status: $orderStatus, requiresProduction: $requiresProduction, isCustomDesign: $isCustomDesign)');
+      }
+    } catch (e, stackTrace) {
+      _log('Error checking/moving order to production: $e');
+      _log('Stack trace: $stackTrace');
+      // Don't throw - this is a side effect, shouldn't break payment update
+    }
   }
 }
 

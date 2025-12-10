@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
 import '../services/custom_design_service.dart';
+import '../utils/model_url_helper.dart';
 import '../services/customer_materials_service.dart';
 import '../services/customer_finishes_service.dart';
 import '../services/customer_fabrics_service.dart';
@@ -550,7 +551,7 @@ class _CustomDesignDetailScreenState extends State<CustomDesignDetailScreen> {
                                 color: Colors.white,
                               ),
                               child: ModelViewer(
-                                src: _previewModelUrl!,
+                                src: ModelUrlHelper.getModelUrl(_previewModelUrl!),
                                 autoRotate: true,
                                 cameraControls: true,
                                 backgroundColor: Colors.white,

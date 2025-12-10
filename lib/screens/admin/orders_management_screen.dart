@@ -1,9 +1,13 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../services/admin_order_service.dart';
 import '../../services/admin_shipping_service.dart';
 
 class OrdersManagementScreen extends StatefulWidget {
-  const OrdersManagementScreen({super.key});
+  final String? initialStatusFilter;
+  
+  const OrdersManagementScreen({super.key, this.initialStatusFilter});
 
   @override
   State<OrdersManagementScreen> createState() => _OrdersManagementScreenState();
@@ -17,11 +21,33 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
   bool _isLoading = true;
   String? _selectedStatus;
   String? _selectedPaymentStatus;
+  final _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
+    // Set initial status filter if provided
+    if (widget.initialStatusFilter != null) {
+      _selectedStatus = widget.initialStatusFilter;
+    }
     _loadData();
+    _searchController.addListener(_onSearchChanged);
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 500), () {
+      _loadData();
+    });
+    setState(() {}); // Update UI to show/hide clear button
   }
 
   Future<void> _loadData() async {
@@ -30,6 +56,7 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
       final orders = await _adminOrderService.getAllOrders(
         status: _selectedStatus,
         paymentStatus: _selectedPaymentStatus,
+        searchQuery: _searchController.text.trim().isEmpty ? null : _searchController.text.trim(),
       );
       final stats = await _adminOrderService.getOrderStats();
       setState(() {
@@ -76,7 +103,10 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
                   ),
                 ],
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                 children: [
                   const Text(
                     'Orders Management',
@@ -119,6 +149,54 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
                       setState(() => _selectedPaymentStatus = value);
                       _loadData();
                     },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          decoration: InputDecoration(
+                            hintText: 'Search by order number, customer name, email...',
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _searchController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      _loadData();
+                                    },
+                                  )
+                                : null,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            filled: true,
+                            fillColor: Colors.white,
+                          ),
+                          onSubmitted: (_) => _loadData(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        onPressed: _loadData,
+                        icon: const Icon(Icons.search, size: 20),
+                        label: const Text('Search'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.brown.shade700,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -239,6 +317,15 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
         return 'Delivered';
       case 'rejected':
         return 'Rejected';
+      // Warranty statuses
+      case 'warranty_pickup_scheduled':
+        return 'Warranty Pickup Scheduled';
+      case 'warranty_in_repair':
+        return 'Warranty In Repair';
+      case 'warranty_ready_for_return':
+        return 'Warranty Ready for Return';
+      case 'warranty_return_delivered':
+        return 'Warranty Return Delivered';
       default:
         return 'Unknown';
     }
@@ -521,15 +608,6 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
   Future<void> _showAssignDriverDialog(Map<String, dynamic> order) async {
     try {
       final orderId = order['id'] as String;
-      final shipping = await _shippingService.getShippingByOrderId(orderId);
-      if (shipping == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No shipping record found for this order yet.')),
-          );
-        }
-        return;
-      }
 
       final drivers = await _shippingService.getAvailableDrivers();
       if (drivers.isEmpty) {
@@ -541,20 +619,40 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
         return;
       }
 
-      final assignment =
-          await _shippingService.getDeliveryAssignmentByOrderId(orderId);
+      // Get existing assignment if it exists
+      Map<String, dynamic>? assignment;
+      Map<String, dynamic>? shippingInfo;
+      try {
+        assignment = await _shippingService.getDeliveryAssignmentByOrderId(orderId);
+        // If assignment exists, use it as shipping info
+        if (assignment != null) {
+          shippingInfo = assignment;
+        } else {
+          // If no assignment, get order info for shipping details
+          shippingInfo = await _shippingService.getShippingByOrderId(orderId);
+        }
+      } catch (e) {
+        // If there's an error getting assignment/shipping, use order info directly
+        debugPrint('Could not fetch assignment/shipping info: $e');
+        shippingInfo = {
+          'id': null,
+          'order_id': orderId,
+          'shipping_address': order['shipping_address'],
+          'shipping_cost': order['shipping_cost'],
+        };
+      }
 
       final result = await showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
         builder: (context) => AssignDriverSheet(
           order: order,
-          shipping: shipping,
+          shipping: shippingInfo ?? {}, // Use empty map if no shipping record yet
           drivers: drivers,
           existingAssignment: assignment,
           onSubmit: (driverId, date, slot, notes) async {
             await _shippingService.assignDriver(
-              shippingId: shipping['id'] as String,
+              shippingId: shippingInfo?['id']?.toString() ?? '', // May be empty with consolidated table
               orderId: orderId,
               driverId: driverId,
               deliveryDate: date,
@@ -630,6 +728,15 @@ class OrderDetailSheet extends StatelessWidget {
         return 'Rejected';
       case 'cancelled':
         return 'Cancelled';
+      // Warranty statuses
+      case 'warranty_pickup_scheduled':
+        return 'Warranty Pickup Scheduled';
+      case 'warranty_in_repair':
+        return 'Warranty In Repair';
+      case 'warranty_ready_for_return':
+        return 'Warranty Ready for Return';
+      case 'warranty_return_delivered':
+        return 'Warranty Return Delivered';
       default:
         return status.toUpperCase();
     }
@@ -665,6 +772,15 @@ class OrderDetailSheet extends StatelessWidget {
         return Colors.red;
       case 'rejected':
         return Colors.redAccent;
+      // Warranty statuses
+      case 'warranty_pickup_scheduled':
+        return Colors.amber; // Yellow/amber for scheduled
+      case 'warranty_in_repair':
+        return Colors.deepPurple; // Purple for in repair
+      case 'warranty_ready_for_return':
+        return Colors.blue; // Blue for ready
+      case 'warranty_return_delivered':
+        return Colors.orange; // Orange for delivered (awaiting confirmation)
       default:
         return Colors.grey;
     }
@@ -1326,7 +1442,7 @@ class AssignDriverSheet extends StatefulWidget {
 class _AssignDriverSheetState extends State<AssignDriverSheet> {
   String? _selectedDriverId;
   DateTime? _selectedDate;
-  final TextEditingController _timeSlotController = TextEditingController();
+  TimeOfDay? _selectedTime;
   final TextEditingController _notesController = TextEditingController();
   bool _isSaving = false;
 
@@ -1340,14 +1456,27 @@ class _AssignDriverSheetState extends State<AssignDriverSheet> {
       if (dateValue != null) {
         _selectedDate = DateTime.tryParse(dateValue);
       }
-      _timeSlotController.text = assignment['delivery_time_slot']?.toString() ?? '';
+      // Parse delivery_time if it exists, otherwise try to parse delivery_time_slot
+      final timeValue = assignment['delivery_time'] as String?;
+      if (timeValue != null) {
+        try {
+          final timeParts = timeValue.split(':');
+          if (timeParts.length >= 2) {
+            _selectedTime = TimeOfDay(
+              hour: int.parse(timeParts[0]),
+              minute: int.parse(timeParts[1]),
+            );
+          }
+        } catch (e) {
+          // If parsing fails, ignore
+        }
+      }
       _notesController.text = assignment['delivery_notes']?.toString() ?? '';
     }
   }
 
   @override
   void dispose() {
-    _timeSlotController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -1452,12 +1581,42 @@ class _AssignDriverSheetState extends State<AssignDriverSheet> {
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _timeSlotController,
-                decoration: const InputDecoration(
-                  labelText: 'Preferred Time Slot',
-                  hintText: 'e.g., Morning, Afternoon, 1-3PM',
-                  border: OutlineInputBorder(),
+              const Text(
+                'Delivery Time',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: () async {
+                  final initialTime = _selectedTime ?? TimeOfDay.now();
+                  final picked = await showTimePicker(
+                    context: context,
+                    initialTime: initialTime,
+                    helpText: 'Select delivery time',
+                  );
+                  if (picked != null) {
+                    setState(() => _selectedTime = picked);
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade300),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.access_time, size: 20),
+                      const SizedBox(width: 12),
+                      Text(
+                        _selectedTime == null
+                            ? 'Pick a time'
+                            : _selectedTime!.format(context),
+                      ),
+                      const Spacer(),
+                      const Icon(Icons.edit_calendar_outlined),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -1482,12 +1641,15 @@ class _AssignDriverSheetState extends State<AssignDriverSheet> {
                         }
                         setState(() => _isSaving = true);
                         try {
+                          // Format time as HH:mm if selected
+                          String? timeString;
+                          if (_selectedTime != null) {
+                            timeString = '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}';
+                          }
                           await widget.onSubmit(
                             _selectedDriverId!,
                             _selectedDate,
-                            _timeSlotController.text.trim().isEmpty
-                                ? null
-                                : _timeSlotController.text.trim(),
+                            timeString,
                             _notesController.text.trim().isEmpty
                                 ? null
                                 : _notesController.text.trim(),

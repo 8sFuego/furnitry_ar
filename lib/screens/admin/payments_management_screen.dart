@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../services/admin_payment_service.dart';
 
@@ -16,44 +18,74 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
   String? _selectedStatus;
   String? _selectedPaymentMethod;
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    // Listen to search changes for debouncing
+    _searchController.addListener(_onSearchChanged);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
+  void _onSearchChanged() {
+    // Cancel previous timer
+    _searchDebounce?.cancel();
+    
+    // Create new timer for debouncing
+    _searchDebounce = Timer(const Duration(milliseconds: 500), () {
+      _loadData();
+    });
+    
+    setState(() {}); // Update UI to show/hide clear button
+  }
+
   Future<void> _loadData() async {
+    debugPrint('[PaymentsManagementScreen] Loading payments data...');
     setState(() => _isLoading = true);
     try {
+      final searchQuery = _searchController.text.trim().isEmpty ? null : _searchController.text.trim();
+      debugPrint('[PaymentsManagementScreen] Loading with filters - status: $_selectedStatus, method: $_selectedPaymentMethod, search: $searchQuery');
+      
       final payments = await _adminPaymentService.getAllPayments(
         status: _selectedStatus,
         paymentMethod: _selectedPaymentMethod,
-        searchQuery: _searchController.text.trim().isEmpty ? null : _searchController.text.trim(),
+        searchQuery: searchQuery,
       );
       final stats = await _adminPaymentService.getPaymentStats();
+      
+      debugPrint('[PaymentsManagementScreen] Loaded ${payments.length} payments');
+      
       setState(() {
         _payments = payments;
         _stats = stats;
         _isLoading = false;
       });
-    } catch (e) {
+    } catch (e, stackTrace) {
+      debugPrint('[PaymentsManagementScreen] Error loading payments: $e');
+      debugPrint('[PaymentsManagementScreen] Stack trace: $stackTrace');
       setState(() => _isLoading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
         );
       }
     }
   }
 
   Future<void> _updatePaymentStatus(String paymentId, String status) async {
+    debugPrint('[PaymentsManagementScreen] Updating payment status - paymentId: $paymentId, status: $status');
     // Show confirmation dialog using root navigator to ensure it appears above modal
     final confirmed = await showDialog<bool>(
       context: context,
@@ -86,16 +118,26 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
 
     try {
       await _adminPaymentService.updatePaymentStatus(paymentId, status);
+      debugPrint('[PaymentsManagementScreen] Payment status updated successfully');
       _loadData();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Payment status updated to ${_getStatusLabel(status)}')),
+          SnackBar(
+            content: Text('Payment status updated to ${_getStatusLabel(status)}'),
+            backgroundColor: Colors.green,
+          ),
         );
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
+      debugPrint('[PaymentsManagementScreen] Error updating payment status: $e');
+      debugPrint('[PaymentsManagementScreen] Stack trace: $stackTrace');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
         );
       }
     }
@@ -181,12 +223,70 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Installment status updated to ${_getStatusLabel(newStatus)}')),
                   );
+                  // Reload payment details and refresh modal
+                  final updatedPayment = await _adminPaymentService.getPaymentById(payment['id']);
+                  if (updatedPayment != null && context.mounted) {
                   Navigator.pop(context);
+                    _showPaymentDetails(updatedPayment);
+                  }
                 }
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Error: $e')),
+                  );
+                }
+              }
+            },
+            onVerifyAll: (paymentId) async {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('Verify All Installments'),
+                  content: const Text('Are you sure you want to verify all pending installments? This will mark all pending installments as paid.'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('Cancel'),
+                    ),
+                    ElevatedButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green,
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('Verify All'),
+                    ),
+                  ],
+                ),
+              );
+
+              if (confirmed != true) return;
+
+              try {
+                await _adminPaymentService.verifyAllPendingInstallments(paymentId);
+                _loadData();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('All pending installments have been verified'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                  // Reload payment details and refresh modal
+                  final updatedPayment = await _adminPaymentService.getPaymentById(paymentId);
+                  if (updatedPayment != null && context.mounted) {
+                    Navigator.pop(context);
+                    _showPaymentDetails(updatedPayment);
+                  }
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Error: $e'),
+                      backgroundColor: Colors.red,
+                    ),
                   );
                 }
               }
@@ -299,7 +399,10 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  TextField(
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
                     controller: _searchController,
                     decoration: InputDecoration(
                       hintText: 'Search by order number, customer name, email, reference number...',
@@ -320,10 +423,26 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
                       fillColor: Colors.white,
                     ),
                     onSubmitted: (_) => _loadData(),
-                    onChanged: (_) {
-                      // Optional: Add debounce for real-time search
-                      setState(() {});
-                    },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        onPressed: _loadData,
+                        icon: const Icon(Icons.search, size: 20),
+                        label: const Text('Search'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.brown.shade700,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -362,6 +481,8 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
                           itemCount: _payments.length,
                           itemBuilder: (context, index) {
                             final payment = _payments[index];
+                            
+                            // Regular payment card (same for full and installment)
                             final orderNumber = payment['orders']?['order_number'] ?? 
                                                (payment['custom_designs'] != null ? 'Custom Design' : 'N/A');
                             // Fix: Access users table instead of customers
@@ -606,6 +727,129 @@ class _PaymentsManagementScreenState extends State<PaymentsManagementScreen> {
     );
   }
 
+  String _formatDate(dynamic date) {
+    if (date == null) return 'N/A';
+    try {
+      final dateTime = date is String ? DateTime.parse(date) : date as DateTime;
+      return '${dateTime.year}-${dateTime.month.toString().padLeft(2, '0')}-${dateTime.day.toString().padLeft(2, '0')} '
+          '${dateTime.hour.toString().padLeft(2, '0')}:${dateTime.minute.toString().padLeft(2, '0')}';
+    } catch (e) {
+      return date.toString();
+    }
+  }
+
+  Future<void> _verifyAllInstallments(String paymentId) async {
+    debugPrint('[PaymentsManagementScreen] Verifying all pending installments for payment: $paymentId');
+    
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Verify All Installments'),
+        content: const Text('Are you sure you want to verify all pending installments? This will mark all pending installments as paid.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Verify All'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await _adminPaymentService.verifyAllPendingInstallments(paymentId);
+      debugPrint('[PaymentsManagementScreen] All installments verified successfully');
+      _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('All pending installments have been verified'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e, stackTrace) {
+      debugPrint('[PaymentsManagementScreen] Error verifying all installments: $e');
+      debugPrint('[PaymentsManagementScreen] Stack trace: $stackTrace');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _updateInstallmentStatus(String installmentId, String status) async {
+    debugPrint('[PaymentsManagementScreen] Updating installment status - installmentId: $installmentId, status: $status');
+    
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(status == 'paid' ? 'Verify Installment' : 'Mark Installment as Failed'),
+        content: Text(
+          status == 'paid' 
+            ? 'Are you sure you want to mark this installment as paid?'
+            : 'Are you sure you want to mark this installment as failed?'
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: status == 'paid' ? Colors.green : Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: Text(status == 'paid' ? 'Verify' : 'Mark Failed'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await _adminPaymentService.updateInstallmentStatus(installmentId, status);
+      debugPrint('[PaymentsManagementScreen] Installment status updated successfully');
+      _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Installment status updated to ${_getStatusLabel(status)}'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e, stackTrace) {
+      debugPrint('[PaymentsManagementScreen] Error updating installment status: $e');
+      debugPrint('[PaymentsManagementScreen] Stack trace: $stackTrace');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
+  }
+
   String _getStatusLabel(String? status) {
     if (status == null || status.isEmpty) return 'Pending';
     
@@ -660,12 +904,14 @@ class PaymentDetailSheet extends StatelessWidget {
   final Map<String, dynamic> payment;
   final Future<void> Function(String) onStatusUpdate;
   final Future<void> Function(String, String) onInstallmentStatusUpdate;
+  final Future<void> Function(String) onVerifyAll;
 
   const PaymentDetailSheet({
     super.key,
     required this.payment,
     required this.onStatusUpdate,
     required this.onInstallmentStatusUpdate,
+    required this.onVerifyAll,
   });
 
   String _getStatusLabel(String? status) {
@@ -942,16 +1188,33 @@ class PaymentDetailSheet extends StatelessWidget {
                       const SizedBox(height: 24),
                       _buildSectionTitle('Installment Schedule'),
                       const SizedBox(height: 12),
-                      ...((payment['payment_installments'] as List).asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final installment = entry.value;
-                        final isFirstInstallment = index == 0;
+                      // Add "Verify All" button if there are pending installments
+                      if ((payment['payment_installments'] as List).any((inst) => 
+                        inst['status'] == 'pending' || inst['status'] == 'overdue'
+                      ))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              onPressed: () => onVerifyAll(payment['id']),
+                              icon: const Icon(Icons.verified, size: 20),
+                              label: const Text('Verify All Pending Installments'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.green,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ...((payment['payment_installments'] as List).map((installment) {
                         return _buildInstallmentCard(
                           context, 
                           installment,
-                          isFirstInstallment: isFirstInstallment,
                           paymentStatus: currentStatus,
                           onPaymentStatusUpdate: onStatusUpdate,
+                          onInstallmentStatusUpdate: onInstallmentStatusUpdate,
                         );
                       })),
                     ],
@@ -1071,9 +1334,9 @@ class PaymentDetailSheet extends StatelessWidget {
   Widget _buildInstallmentCard(
     BuildContext context, 
     Map<String, dynamic> installment, {
-    bool isFirstInstallment = false,
     String? paymentStatus,
     Function(String)? onPaymentStatusUpdate,
+    Function(String, String)? onInstallmentStatusUpdate,
   }) {
     final installmentNumber = installment['installment_number'] ?? 0;
     final status = installment['status'] as String? ?? 'pending';
@@ -1081,6 +1344,7 @@ class PaymentDetailSheet extends StatelessWidget {
     final dueDate = installment['due_date'];
     final paidAt = installment['paid_at'];
     final proofImageUrl = installment['proof_image_url'];
+    final isFirstInstallment = installmentNumber == 1;
     
     // Map installment status to payment status for display
     String displayStatus = status;
@@ -1254,52 +1518,9 @@ class PaymentDetailSheet extends StatelessWidget {
               ),
             ),
           ],
-          // Show payment status update buttons in first installment if payment is pending/submitted/processing
-          if (isFirstInstallment && 
-              (paymentStatus == 'pending' || paymentStatus == 'submitted' || paymentStatus == 'processing')) ...[
-            const SizedBox(height: 12),
-            const Divider(),
-            const SizedBox(height: 12),
-            Text(
-              'Update Payment Status',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
-                color: Colors.grey.shade700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () async => await onPaymentStatusUpdate?.call('verified'),
-                    icon: const Icon(Icons.check_circle, size: 18),
-                    label: const Text('Verify Payment'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () async => await onPaymentStatusUpdate?.call('failed'),
-                    icon: const Icon(Icons.cancel, size: 18),
-                    label: const Text('Mark Failed'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          // Show installment status update buttons for pending/overdue installments
-          if ((status == 'pending' || status == 'overdue') && !isFirstInstallment) ...[
+          // Show installment status update buttons for pending/overdue installments OR first installment (if not paid)
+          if (onInstallmentStatusUpdate != null && 
+              ((status == 'pending' || status == 'overdue') || (isFirstInstallment && status != 'paid'))) ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -1307,41 +1528,7 @@ class PaymentDetailSheet extends StatelessWidget {
                   child: ElevatedButton.icon(
                     onPressed: () async => await onInstallmentStatusUpdate(installment['id'], 'paid'),
                     icon: const Icon(Icons.check_circle, size: 18),
-                    label: const Text('Mark as Paid'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () async => await onInstallmentStatusUpdate(installment['id'], 'failed'),
-                    icon: const Icon(Icons.cancel, size: 18),
-                    label: const Text('Mark Failed'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          // Show installment status update buttons for first installment if payment is already verified/paid
-          if (isFirstInstallment && 
-              (status == 'pending' || status == 'overdue') &&
-              (paymentStatus == 'verified' || paymentStatus == 'completed' || paymentStatus == 'paid')) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () async => await onInstallmentStatusUpdate(installment['id'], 'paid'),
-                    icon: const Icon(Icons.check_circle, size: 18),
-                    label: const Text('Mark as Paid'),
+                    label: const Text('Verify'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.green,
                       foregroundColor: Colors.white,

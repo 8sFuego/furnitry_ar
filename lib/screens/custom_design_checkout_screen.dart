@@ -219,6 +219,22 @@ class _CustomDesignCheckoutScreenState extends State<CustomDesignCheckoutScreen>
       // Upload payment proof
       final proofImageUrl = await _storageService.uploadPaymentProof(_proofImage!);
 
+      // Prepare shipping address
+      Map<String, dynamic>? shippingAddress;
+      if (_selectedAddress != null) {
+        shippingAddress = {
+          'address_id': _selectedAddress!['id'],
+          'full_name': _selectedAddress!['full_name'] ?? '',
+          'phone': _selectedAddress!['phone_number'] ?? '',
+          'address_line1': _selectedAddress!['address_line1'] ?? '',
+          'address_line2': _selectedAddress!['address_line2'],
+          'city': _selectedAddress!['city'] ?? '',
+          'state': _selectedAddress!['state'] ?? '',
+          'postal_code': _selectedAddress!['postal_code'] ?? '',
+          'country': _selectedAddress!['country'] ?? 'PH',
+        };
+      }
+      
       // Create payment with reference number and proof
       await _customDesignService.createCustomDesignPayment(
         widget.designId,
@@ -226,6 +242,7 @@ class _CustomDesignCheckoutScreenState extends State<CustomDesignCheckoutScreen>
         _paymentPlan,
         _referenceNumberController.text.trim(),
         proofImageUrl,
+        shippingAddress,
       );
 
       if (mounted) {

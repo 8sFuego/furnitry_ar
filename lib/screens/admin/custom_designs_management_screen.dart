@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../services/admin_custom_design_service.dart';
 import 'custom_design_detail_screen.dart';
@@ -16,17 +17,28 @@ class _CustomDesignsManagementScreenState extends State<CustomDesignsManagementS
   bool _isLoading = true;
   String? _selectedStatus;
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _searchController.addListener(_onSearchChanged);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 500), () {
+      _loadData();
+    });
+    setState(() {}); // Update UI to show/hide clear button
   }
 
   Future<void> _loadData() async {
@@ -81,45 +93,81 @@ class _CustomDesignsManagementScreenState extends State<CustomDesignsManagementS
                   ),
                 ],
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Custom Designs Management',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                  ),
-                  const Spacer(),
-                  SizedBox(
-                    width: 300,
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: InputDecoration(
-                        hintText: 'Search designs...',
-                        prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        filled: true,
-                        fillColor: Colors.grey.shade50,
+                  Row(
+                    children: [
+                      const Text(
+                        'Custom Designs Management',
+                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                       ),
-                      onSubmitted: (_) => _loadData(),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  DropdownButton<String>(
-                    value: _selectedStatus,
-                    hint: const Text('All Status'),
-                    items: const [
-                      DropdownMenuItem(value: null, child: Text('All Status')),
-                      DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                      DropdownMenuItem(value: 'reviewing', child: Text('Reviewing')),
-                      DropdownMenuItem(value: 'approved', child: Text('Approved')),
-                      DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
-                      DropdownMenuItem(value: 'cancelled', child: Text('Cancelled')),
-                      DropdownMenuItem(value: 'in_production', child: Text('In Production')),
-                      DropdownMenuItem(value: 'completed', child: Text('Completed')),
+                      const Spacer(),
+                      DropdownButton<String>(
+                        value: _selectedStatus,
+                        hint: const Text('All Status'),
+                        items: const [
+                          DropdownMenuItem(value: null, child: Text('All Status')),
+                          DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                          DropdownMenuItem(value: 'reviewing', child: Text('Reviewing')),
+                          DropdownMenuItem(value: 'approved', child: Text('Approved')),
+                          DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                          DropdownMenuItem(value: 'cancelled', child: Text('Cancelled')),
+                          DropdownMenuItem(value: 'in_production', child: Text('In Production')),
+                          DropdownMenuItem(value: 'completed', child: Text('Completed')),
+                        ],
+                        onChanged: (value) {
+                          setState(() => _selectedStatus = value);
+                          _loadData();
+                        },
+                      ),
                     ],
-                    onChanged: (value) {
-                      setState(() => _selectedStatus = value);
-                      _loadData();
-                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          decoration: InputDecoration(
+                            hintText: 'Search by title, customer name, email...',
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _searchController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      _loadData();
+                                    },
+                                  )
+                                : null,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            filled: true,
+                            fillColor: Colors.white,
+                          ),
+                          onSubmitted: (_) => _loadData(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        onPressed: _loadData,
+                        icon: const Icon(Icons.search, size: 20),
+                        label: const Text('Search'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.brown.shade700,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

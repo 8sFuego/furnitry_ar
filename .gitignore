@@ -44,6 +44,10 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Unity Library (generated files, should not be committed)
+android/unityLibrary/
+**/unityLibrary/
+
 # Environment variables
 .env
 .env.local

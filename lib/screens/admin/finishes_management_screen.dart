@@ -90,7 +90,7 @@ class _FinishesManagementScreenState extends State<FinishesManagementScreen> {
     final _nameController = TextEditingController(text: finish?['name'] ?? '');
     final _descriptionController = TextEditingController(text: finish?['description'] ?? '');
     final _imageUrlController = TextEditingController(text: finish?['image_url'] ?? '');
-    String? _dialogSelectedMaterialId = finish?['material_id'] ?? _materials.isNotEmpty ? _materials.first['id'] : null;
+    String? _dialogSelectedMaterialId = finish?['material_id'] ?? (_materials.isNotEmpty ? _materials.first['id'] : null);
     String _dialogSelectedFinishType = finish?['finish_type'] ?? 'varnish';
     bool _dialogIsActive = finish?['is_active'] ?? true;
     File? _selectedImageFile;

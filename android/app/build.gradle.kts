@@ -37,8 +37,29 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // OPTIONAL but recommended → speeds up Unity loading
+    androidResources {
+
+        val unityStreamingAssetsList =
+            (project.findProperty("unityStreamingAssets") as? String)
+                ?.split(",")
+                ?.map { it.trim() }
+                ?: emptyList()
+
+        noCompress += listOf(
+            ".unity3d", ".ress", ".resource", ".obb", ".bundle", ".unityexp"
+        ) + unityStreamingAssetsList
+
+        ignoreAssetsPattern =
+            "!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
 }
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation(project(":unityLibrary"))
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/delivery_service.dart';
+import 'delivery_assignment_detail_screen.dart';
 
 class DeliveryAssignmentsListScreen extends StatefulWidget {
   const DeliveryAssignmentsListScreen({super.key});
@@ -81,11 +82,13 @@ class _DeliveryAssignmentsListScreenState
               ),
               child: Row(
                 children: [
-                  const Text(
-                    'Assigned Deliveries',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                  Expanded(
+                    child: const Text(
+                      'Assigned Deliveries',
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   DropdownButton<String?>(
                     value: _selectedStatus,
                     hint: const Text('All Status'),
@@ -198,14 +201,32 @@ class _DeliveryAssignmentsListScreenState
           (shipping?['shipping_address'] as Map<String, dynamic>?),
     );
     final deliveryDate = _formatDate(assignment['delivery_date']);
+    final deliveryTime = assignment['delivery_time_slot']?.toString() ?? '';
+    final driver = assignment['users'] as Map<String, dynamic>?;
+    final driverName = driver?['full_name']?.toString() ?? 'Not assigned';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      child: InkWell(
+        onTap: () {
+          final assignmentId = assignment['id'] as String?;
+          if (assignmentId != null) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => DeliveryAssignmentDetailScreen(
+                  assignmentId: assignmentId,
+                ),
+              ),
+            ).then((_) => _loadAssignments());
+          }
+        },
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Row(
               children: [
                 CircleAvatar(
@@ -243,6 +264,26 @@ class _DeliveryAssignmentsListScreenState
             const SizedBox(height: 12),
             Divider(color: Colors.grey.shade200),
             const SizedBox(height: 12),
+            // Driver assignment info
+            if (driverName != 'Not assigned') ...[
+              Row(
+                children: [
+                  Icon(Icons.person_outline,
+                      size: 16, color: Colors.grey.shade600),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Driver: $driverName',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey.shade700,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
+            // Delivery details
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -284,10 +325,62 @@ class _DeliveryAssignmentsListScreenState
                     color: Colors.grey.shade700,
                   ),
                 ),
+                if (deliveryTime.isNotEmpty) ...[
+                  const SizedBox(width: 16),
+                  Icon(Icons.access_time,
+                      size: 16, color: Colors.grey.shade600),
+                  const SizedBox(width: 4),
+                  Text(
+                    deliveryTime,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ],
               ],
             ),
+            // Order items summary
+            if (order?['order_items'] != null) ...[
+              const SizedBox(height: 8),
+              Divider(color: Colors.grey.shade200),
+              const SizedBox(height: 4),
+              Text(
+                'Items to deliver:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              ...((order?['order_items'] as List?) ?? []).take(3).map((item) {
+                final itemName = item['furniture_name'] ?? 'Unknown';
+                final quantity = item['quantity'] ?? 1;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    '• $itemName x$quantity',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                );
+              }),
+              if (((order?['order_items'] as List?)?.length ?? 0) > 3)
+                Text(
+                  '... and ${((order?['order_items'] as List?)?.length ?? 0) - 3} more',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey.shade500,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+            ],
           ],
         ),
+      ),
       ),
     );
   }

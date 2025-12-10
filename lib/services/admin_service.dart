@@ -100,10 +100,10 @@ class AdminService {
       
       final totalOrders = allOrders.length;
       
-      // Calculate pending orders (pending, processing, confirmed statuses)
+      // Calculate pending orders (orders waiting for admin approval)
       final pendingOrders = allOrders.where((order) {
         final status = order['status'] as String?;
-        return status == 'pending' || status == 'processing' || status == 'confirmed';
+        return status == 'pending_admin_approval';
       }).length;
 
       // Calculate total revenue from actual paid payments (not order totals)
@@ -152,11 +152,10 @@ class AdminService {
         }
       }
 
-      // Get total users (customers) count - filter by role = 'customer'
+      // Get total users count (all users, not just customers)
       final usersResponse = await _supabase
           .from('users')
-          .select('id, created_at, role')
-          .eq('role', 'customer');
+          .select('id, created_at, role');
       final allUsers = List<Map<String, dynamic>>.from(usersResponse);
       final totalUsers = allUsers.length;
 

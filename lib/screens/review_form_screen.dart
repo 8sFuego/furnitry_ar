@@ -5,16 +5,18 @@ import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 
 class ReviewFormScreen extends StatefulWidget {
-  final String furnitureId;
+  final String? furnitureId; // Made optional for custom designs
   final String furnitureName;
   final String? orderId;
+  final String? orderItemId;
   final Map<String, dynamic>? existingReview;
 
   const ReviewFormScreen({
     super.key,
-    required this.furnitureId,
+    this.furnitureId, // Optional for custom designs
     required this.furnitureName,
     this.orderId,
+    this.orderItemId,
     this.existingReview,
   });
 
@@ -156,6 +158,7 @@ class _ReviewFormScreenState extends State<ReviewFormScreen> {
         rating: _rating,
         reviewText: _reviewController.text.trim(),
         orderId: widget.orderId,
+        orderItemId: widget.orderItemId,
         imageUrls: _uploadedImageUrls.isEmpty ? null : _uploadedImageUrls,
       );
 

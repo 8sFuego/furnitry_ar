@@ -1,62 +1,136 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AdminShippingService {
   final SupabaseClient _supabase = Supabase.instance.client;
 
-  // Get all shipping records
+  // Get all shipping records (now using consolidated delivery_assignments)
   Future<List<Map<String, dynamic>>> getAllShipping({
     String? status,
     String? driverId,
   }) async {
     try {
-      var query = _supabase
-          .from('shipping')
-          .select('''
-            *,
-            orders!shipping_order_id_fkey(
-              order_number,
-              total_amount,
-              users!orders_customer_id_fkey(full_name, email, phone_number)
-            ),
-            delivery_assignments(
-              *,
-              users!delivery_assignments_driver_id_fkey(full_name, email, phone_number)
-            )
-          ''');
-
+      // Map old shipping statuses to delivery assignment statuses
+      String? mappedStatus = status;
       if (status != null) {
-        query = query.eq('status', status);
+        switch (status) {
+          case 'pending':
+            mappedStatus = 'assigned';
+            break;
+          case 'preparing':
+            mappedStatus = 'assigned';
+            break;
+          case 'shipped':
+            // For 'shipped', we'll filter client-side for in_transit, out_for_delivery, picked_up
+            mappedStatus = null;
+            break;
+          default:
+            // Keep status as is for in_transit, delivered, etc.
+            break;
+        }
       }
 
-      final shipping = await query.order('created_at', ascending: false);
+      var query = _supabase
+          .from('delivery_assignments')
+          .select('id, order_id, driver_id, status, shipping_address, shipping_cost, shipping_method, carrier, tracking_number, delivery_date, delivery_time_slot, delivery_notes, assigned_at, created_at, updated_at');
 
-      return List<Map<String, dynamic>>.from(shipping);
+      if (mappedStatus != null) {
+        query = query.eq('status', mappedStatus);
+      }
+
+      if (driverId != null) {
+        query = query.eq('driver_id', driverId);
+      }
+
+      var assignments = await query.order('created_at', ascending: false);
+      assignments = List<Map<String, dynamic>>.from(assignments);
+
+      // If status was 'shipped', filter for in_transit, out_for_delivery, picked_up
+      if (status == 'shipped') {
+        assignments = assignments.where((a) => 
+          ['in_transit', 'out_for_delivery', 'picked_up'].contains(a['status'])
+        ).toList();
+      }
+
+      // Fetch order and customer info for each assignment separately to avoid relationship issues
+      final List<Map<String, dynamic>> results = [];
+      for (var assignment in assignments) {
+        try {
+          final orderId = assignment['order_id'] as String?;
+          if (orderId != null) {
+            final order = await _supabase
+                .from('orders')
+                .select('order_number, total_amount, customer_id')
+                .eq('id', orderId)
+                .maybeSingle();
+
+            if (order != null) {
+              final customerId = order['customer_id'] as String?;
+              Map<String, dynamic>? customer;
+              if (customerId != null) {
+                customer = await _supabase
+                    .from('users')
+                    .select('full_name, email, phone_number')
+                    .eq('id', customerId)
+                    .maybeSingle();
+              }
+
+              // Build the result structure matching what the UI expects
+              assignment['orders'] = {
+                'order_number': order['order_number'],
+                'total_amount': order['total_amount'],
+                'users': customer,
+              };
+            }
+          }
+
+          // Fetch driver info if driver is assigned
+          final driverIdValue = assignment['driver_id'] as String?;
+          if (driverIdValue != null) {
+            final driver = await _supabase
+                .from('users')
+                .select('full_name, email, phone_number')
+                .eq('id', driverIdValue)
+                .maybeSingle();
+            
+            if (driver != null) {
+              assignment['users'] = driver;
+            }
+          }
+
+          results.add(assignment);
+        } catch (e) {
+          debugPrint('Error fetching details for assignment ${assignment['id']}: $e');
+          // Still add the assignment even if order/customer fetch fails
+          results.add(assignment);
+        }
+      }
+
+      return results;
     } catch (e) {
       throw Exception('Failed to fetch shipping records: $e');
     }
   }
 
-  // Get shipping by ID
+  // Get shipping by ID (now using consolidated delivery_assignments)
+  // Note: shippingId is now treated as assignmentId
   Future<Map<String, dynamic>?> getShippingById(String shippingId) async {
     try {
-      final shipping = await _supabase
-          .from('shipping')
+      final assignment = await _supabase
+          .from('delivery_assignments')
           .select('''
             *,
-            orders!shipping_order_id_fkey(
+            orders!delivery_assignments_order_id_fkey(
               *,
               users!orders_customer_id_fkey(*),
               order_items(*, furniture(*))
             ),
-            delivery_assignments(
-              *,
-              users!delivery_assignments_driver_id_fkey(*)
-            )
+            users!delivery_assignments_driver_id_fkey(*)
           ''')
           .eq('id', shippingId)
           .maybeSingle();
 
-      return shipping;
+      return assignment;
     } catch (e) {
       throw Exception('Failed to fetch shipping record: $e');
     }
@@ -77,29 +151,31 @@ class AdminShippingService {
     }
   }
 
-  // Update shipping status
-  Future<void> updateShippingStatus(String shippingId, String status) async {
+  // Update shipping status (now updates delivery_assignments status)
+  Future<void> updateShippingStatus(String assignmentId, String status) async {
     try {
       final updates = {
         'status': status,
         'updated_at': DateTime.now().toIso8601String(),
       };
 
-      if (status == 'shipped') {
-        updates['shipped_at'] = DateTime.now().toIso8601String();
-      } else if (status == 'delivered') {
-        updates['actual_delivery_date'] = DateTime.now().toIso8601String();
+      if (status == 'in_transit' || status == 'out_for_delivery') {
+        if (!updates.containsKey('shipped_at')) {
+          updates['shipped_at'] = DateTime.now().toIso8601String();
+        }
+      } else if (status == 'delivered' || status == 'completed') {
+        updates['delivered_at'] = DateTime.now().toIso8601String();
       }
 
       await _supabase
-          .from('shipping')
+          .from('delivery_assignments')
           .update(updates)
-          .eq('id', shippingId);
+          .eq('id', assignmentId);
 
-      // Update order status if delivered
-      if (status == 'delivered') {
-        final shipping = await getShippingById(shippingId);
-        if (shipping != null && shipping['order_id'] != null) {
+      // Update order status if delivered (handled by trigger, but keeping for safety)
+      if (status == 'delivered' || status == 'completed') {
+        final assignment = await getShippingById(assignmentId);
+        if (assignment != null && assignment['order_id'] != null) {
           await _supabase
               .from('orders')
               .update({
@@ -107,7 +183,7 @@ class AdminShippingService {
                 'delivered_at': DateTime.now().toIso8601String(),
                 'updated_at': DateTime.now().toIso8601String(),
               })
-              .eq('id', shipping['order_id']);
+              .eq('id', assignment['order_id']);
         }
       }
     } catch (e) {
@@ -117,24 +193,39 @@ class AdminShippingService {
 
   // Assign driver to delivery
   Future<Map<String, dynamic>> assignDriver({
-    required String shippingId,
+    required String shippingId, // This may not be used in consolidated table
     required String orderId,
     required String driverId,
     DateTime? deliveryDate,
     String? deliveryTimeSlot,
     String? deliveryNotes,
+    String? assignmentId, // Optional: specific assignment ID (for warranty assignments)
   }) async {
     try {
-      // Check if assignment already exists
-      final existing = await _supabase
-          .from('delivery_assignments')
-          .select()
-          .eq('shipping_id', shippingId)
+      debugPrint('[AdminShippingService] Assigning driver $driverId to order $orderId');
+      
+      // Get order information to get shipping address and details
+      final order = await _supabase
+          .from('orders')
+          .select('shipping_address, shipping_cost, order_number')
+          .eq('id', orderId)
           .maybeSingle();
 
+      if (order == null) {
+        throw Exception('Order not found');
+      }
+
+      final shippingAddress = order['shipping_address'] as Map<String, dynamic>? ?? {};
+      final shippingCost = (order['shipping_cost'] as num?)?.toDouble() ?? 0.0;
+
+      debugPrint('[AdminShippingService] Order found, checking for existing assignment...');
+
       Map<String, dynamic> assignment;
-      if (existing != null) {
-        // Update existing assignment
+      
+      // If assignmentId is provided, use it directly (for warranty assignments)
+      if (assignmentId != null && assignmentId.isNotEmpty) {
+        debugPrint('[AdminShippingService] Using provided assignment ID: $assignmentId');
+        // Update the specific assignment
         assignment = await _supabase
             .from('delivery_assignments')
             .update({
@@ -144,28 +235,76 @@ class AdminShippingService {
               'delivery_notes': deliveryNotes,
               'updated_at': DateTime.now().toIso8601String(),
             })
-            .eq('id', existing['id'])
-            .select()
+            .eq('id', assignmentId)
+            .select('id, order_id, driver_id, status, delivery_date, delivery_time_slot, delivery_notes')
             .single();
       } else {
-        // Create new assignment
-        assignment = await _supabase
+        // Check if assignment already exists by order_id
+        // Use explicit field selection to avoid relationship issues
+        // For warranty assignments, there may be multiple assignments per order
+        // So we'll get the first one that doesn't have a driver assigned, or the most recent one
+        final existingAssignments = await _supabase
             .from('delivery_assignments')
-            .insert({
-              'shipping_id': shippingId,
-              'order_id': orderId,
-              'driver_id': driverId,
-              'delivery_date': deliveryDate?.toIso8601String(),
-              'delivery_time_slot': deliveryTimeSlot,
-              'delivery_notes': deliveryNotes,
-              'status': 'assigned',
-            })
-            .select()
-            .single();
+            .select('id, order_id, driver_id, status, warranty_claim_id, shipping_method')
+            .eq('order_id', orderId)
+            .order('created_at', ascending: false);
+
+        final assignmentsList = List<Map<String, dynamic>>.from(existingAssignments);
+        
+        // If there are multiple assignments, prefer the one without a driver or the warranty pickup
+        Map<String, dynamic>? existing;
+        if (assignmentsList.isNotEmpty) {
+          // First, try to find one without a driver assigned
+          try {
+            existing = assignmentsList.firstWhere(
+              (a) => a['driver_id'] == null,
+            );
+          } catch (e) {
+            // If no assignment without driver, use the first one
+            existing = assignmentsList.first;
+          }
+        }
+
+        if (existing != null) {
+          debugPrint('[AdminShippingService] Updating existing assignment ${existing['id']}');
+          // Update existing assignment
+          assignment = await _supabase
+              .from('delivery_assignments')
+              .update({
+                'driver_id': driverId,
+                'delivery_date': deliveryDate?.toIso8601String(),
+                'delivery_time_slot': deliveryTimeSlot,
+                'delivery_notes': deliveryNotes,
+                'updated_at': DateTime.now().toIso8601String(),
+              })
+              .eq('id', existing['id'])
+              .select('id, order_id, driver_id, status, delivery_date, delivery_time_slot, delivery_notes')
+              .single();
+        } else {
+          debugPrint('[AdminShippingService] Creating new assignment for order $orderId');
+          // Create new assignment with all shipping info included
+          assignment = await _supabase
+              .from('delivery_assignments')
+              .insert({
+                'order_id': orderId,
+                'driver_id': driverId,
+                'shipping_address': shippingAddress,
+                'shipping_cost': shippingCost,
+                'shipping_method': shippingAddress['delivery_method']?.toString() ?? 'standard',
+                'delivery_date': deliveryDate?.toIso8601String(),
+                'delivery_time_slot': deliveryTimeSlot,
+                'delivery_notes': deliveryNotes,
+                'status': 'assigned',
+              })
+              .select('id, order_id, driver_id, status, delivery_date, delivery_time_slot, delivery_notes')
+              .single();
+        }
       }
 
+      debugPrint('[AdminShippingService] Driver assignment successful: ${assignment['id']}');
       return assignment;
     } catch (e) {
+      debugPrint('[AdminShippingService] Error assigning driver: $e');
       throw Exception('Failed to assign driver: $e');
     }
   }
@@ -186,21 +325,33 @@ class AdminShippingService {
     }
   }
 
-  // Get shipping statistics
+  // Get shipping statistics (now using consolidated delivery_assignments)
   Future<Map<String, dynamic>> getShippingStats() async {
     try {
-      final allShipping = await _supabase.from('shipping').select('status');
-      final shipping = List<Map<String, dynamic>>.from(allShipping);
+      final allAssignments = await _supabase.from('delivery_assignments').select('status');
+      final assignments = List<Map<String, dynamic>>.from(allAssignments);
+
+      // Map delivery assignment statuses to shipping statuses for backward compatibility
+      final pending = assignments.where((a) => a['status'] == 'assigned').length;
+      final shipped = assignments.where((a) => 
+        ['picked_up', 'in_transit', 'out_for_delivery'].contains(a['status'])
+      ).length;
+      final delivered = assignments.where((a) => 
+        ['delivered', 'completed'].contains(a['status'])
+      ).length;
 
       final stats = {
-        'total': shipping.length,
-        'pending': shipping.where((s) => s['status'] == 'pending').length,
-        'preparing': shipping.where((s) => s['status'] == 'preparing').length,
-        'shipped': shipping.where((s) => s['status'] == 'shipped').length,
-        'in_transit': shipping.where((s) => s['status'] == 'in_transit').length,
-        'out_for_delivery': shipping.where((s) => s['status'] == 'out_for_delivery').length,
-        'delivered': shipping.where((s) => s['status'] == 'delivered').length,
-        'failed': shipping.where((s) => s['status'] == 'failed').length,
+        'total': assignments.length,
+        'pending': pending,
+        'shipped': shipped,
+        'delivered': delivered,
+        // Also include detailed stats
+        'assigned': assignments.where((a) => a['status'] == 'assigned').length,
+        'picked_up': assignments.where((a) => a['status'] == 'picked_up').length,
+        'in_transit': assignments.where((a) => a['status'] == 'in_transit').length,
+        'out_for_delivery': assignments.where((a) => a['status'] == 'out_for_delivery').length,
+        'completed': assignments.where((a) => a['status'] == 'completed').length,
+        'failed': assignments.where((a) => a['status'] == 'failed').length,
       };
 
       return stats;
@@ -211,32 +362,70 @@ class AdminShippingService {
 
   Future<Map<String, dynamic>?> getShippingByOrderId(String orderId) async {
     try {
-      final shipping = await _supabase
-          .from('shipping')
-          .select('''
-            *,
-            delivery_assignments (*)
-          ''')
-          .eq('order_id', orderId)
+      // With consolidated table, check if delivery assignment exists
+      // Query only direct fields to avoid relationship issues
+      // Use explicit field list to prevent Supabase from trying to resolve relationships
+      try {
+        final assignment = await _supabase
+            .from('delivery_assignments')
+            .select('id, order_id, driver_id, status, shipping_address, shipping_cost, shipping_method, carrier, tracking_number, delivery_date, delivery_time_slot, delivery_notes, assigned_at, created_at, updated_at')
+            .eq('order_id', orderId)
+            .maybeSingle();
+
+        // If assignment exists, return it (it has all shipping info)
+        if (assignment != null) {
+          return assignment;
+        }
+      } catch (e) {
+        // If delivery_assignments table doesn't exist or has issues, continue to get order info
+        debugPrint('Could not query delivery_assignments: $e');
+      }
+
+      // If no assignment exists, get order info to create assignment later
+      final order = await _supabase
+          .from('orders')
+          .select('id, shipping_address, shipping_cost, order_number')
+          .eq('id', orderId)
           .maybeSingle();
 
-      return shipping;
+      return order;
     } catch (e) {
-      throw Exception('Failed to fetch shipping record: $e');
+      throw Exception('Failed to fetch shipping record for order $orderId: $e');
     }
   }
 
   Future<Map<String, dynamic>?> getDeliveryAssignmentByOrderId(
       String orderId) async {
     try {
+      // Query without joins first to avoid relationship issues
       final assignment = await _supabase
           .from('delivery_assignments')
-          .select('''
-            *,
-            users!delivery_assignments_driver_id_fkey(full_name, email, phone_number)
-          ''')
+          .select('*')
           .eq('order_id', orderId)
           .maybeSingle();
+      
+      if (assignment == null) {
+        return null;
+      }
+      
+      // If driver is assigned, fetch driver info separately
+      if (assignment['driver_id'] != null) {
+        try {
+          final driver = await _supabase
+              .from('users')
+              .select('full_name, email, phone_number')
+              .eq('id', assignment['driver_id'])
+              .maybeSingle();
+          
+          if (driver != null) {
+            assignment['users'] = driver;
+          }
+        } catch (e) {
+          // If driver lookup fails, just continue without driver info
+          debugPrint('Warning: Could not fetch driver info: $e');
+        }
+      }
+      
       return assignment;
     } catch (e) {
       throw Exception('Failed to fetch delivery assignment: $e');

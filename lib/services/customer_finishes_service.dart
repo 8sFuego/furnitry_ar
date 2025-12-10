@@ -22,5 +22,21 @@ class CustomerFinishesService {
       throw Exception('Failed to fetch finishes: $e');
     }
   }
+
+  // Get finish by ID (public read access)
+  Future<Map<String, dynamic>?> getFinishById(String finishId) async {
+    try {
+      final finish = await _supabase
+          .from('finishes')
+          .select('*, materials(*)')
+          .eq('id', finishId)
+          .eq('is_active', true)
+          .maybeSingle();
+
+      return finish;
+    } catch (e) {
+      return null;
+    }
+  }
 }
 

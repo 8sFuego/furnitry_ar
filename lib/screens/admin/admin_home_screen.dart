@@ -596,12 +596,22 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: _buildStatCard(
-                    'Pending Orders',
-                    _formatNumber(_dashboardStats?['pendingOrders'] ?? 0),
-                    Icons.pending_actions_outlined,
-                    Colors.red,
-                    '${_dashboardStats?['pendingOrders'] ?? 0} orders pending',
+                  child: InkWell(
+                    onTap: () {
+                      Navigator.pushNamed(
+                        context,
+                        '/admin/orders',
+                        arguments: {'status': 'pending_admin_approval'},
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: _buildStatCard(
+                      'Pending Orders',
+                      _formatNumber(_dashboardStats?['pendingOrders'] ?? 0),
+                      Icons.pending_actions_outlined,
+                      Colors.red,
+                      '${_dashboardStats?['pendingOrders'] ?? 0} orders pending',
+                    ),
                   ),
                 ),
               ],

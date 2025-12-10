@@ -1,7 +1,9 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'warranty_workflow_service.dart';
 
 class AdminWarrantyService {
   final SupabaseClient _supabase = Supabase.instance.client;
+  final WarrantyWorkflowService _workflowService = WarrantyWorkflowService();
 
   // Get all warranties
   Future<List<Map<String, dynamic>>> getAllWarranties({
@@ -46,7 +48,7 @@ class AdminWarrantyService {
             orders(*),
             order_items(*),
             furniture(*),
-            customers(*)
+            users!warranties_customer_id_fkey(full_name, email, phone_number)
           ''')
           .eq('id', warrantyId)
           .maybeSingle();
@@ -198,6 +200,12 @@ class AdminWarrantyService {
     double? actualRepairCost,
   }) async {
     try {
+      // Get current claim to check if status is changing to approved
+      final currentClaim = await getWarrantyClaimById(claimId);
+      final oldStatus = currentClaim?['status'] as String?;
+      final orderId = currentClaim?['order_id'] as String?;
+      final orderItemId = currentClaim?['order_item_id'] as String?;
+
       final updateData = <String, dynamic>{
         'status': status,
       };
@@ -217,6 +225,29 @@ class AdminWarrantyService {
           .from('warranty_claims')
           .update(updateData)
           .eq('id', claimId);
+
+      // If claim is being approved for repair or replacement, trigger workflow
+      // (Database trigger will also handle this, but we do it here as backup)
+      if (status == 'approved' && 
+          (resolutionType == 'repair' || resolutionType == 'replacement') && 
+          oldStatus != 'approved' &&
+          orderId != null && 
+          orderItemId != null) {
+        // Update order status to warranty_pickup_scheduled when claim is approved
+        await _supabase
+            .from('orders')
+            .update({
+              'status': 'warranty_pickup_scheduled',
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', orderId);
+        
+        await _workflowService.handleClaimApproval(
+          claimId: claimId,
+          orderId: orderId,
+          orderItemId: orderItemId,
+        );
+      }
     } catch (e) {
       rethrow;
     }

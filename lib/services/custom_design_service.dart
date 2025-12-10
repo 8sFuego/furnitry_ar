@@ -12,22 +12,30 @@ class CustomDesignService {
     String? description,
     List<String>? designFileUrls,
     Map<String, dynamic>? specifications,
+    double? estimatedPrice,
   }) async {
     if (currentUserId == null) {
       throw Exception('User not authenticated');
     }
 
     try {
+      final designData = <String, dynamic>{
+        'customer_id': currentUserId!,
+        'title': title,
+        'description': description,
+        'design_files': designFileUrls,
+        'specifications': specifications,
+        'status': 'pending',
+      };
+      
+      // Add estimated price if provided
+      if (estimatedPrice != null && estimatedPrice > 0) {
+        designData['estimated_price'] = estimatedPrice;
+      }
+
       final design = await _supabase
           .from('custom_designs')
-          .insert({
-            'customer_id': currentUserId!,
-            'title': title,
-            'description': description,
-            'design_files': designFileUrls,
-            'specifications': specifications,
-            'status': 'pending',
-          })
+          .insert(designData)
           .select()
           .single();
 
@@ -298,6 +306,7 @@ class CustomDesignService {
     String paymentPlan, // 'full' or 'installment_3months'
     String? referenceNumber,
     String? proofImageUrl,
+    Map<String, dynamic>? shippingAddress,
   ) async {
     if (currentUserId == null) {
       throw Exception('User not authenticated');
@@ -324,12 +333,55 @@ class CustomDesignService {
       final installmentMonths = paymentPlan == 'installment_3months' ? 3 : 1;
       final paymentType = paymentPlan == 'installment_3months' ? 'installment' : 'full';
       
-      // Create payment record directly (custom_design_id instead of order_id for custom designs)
+      // Use provided shipping address or get from design
+      final address = shippingAddress ?? design['shipping_address'] as Map<String, dynamic>? ?? {};
+      
+      // Create order for custom design (order_type = 'custom_design')
+      final order = await _supabase
+          .from('orders')
+          .insert({
+            'customer_id': currentUserId!,
+            'order_type': 'custom_design',
+            'custom_design_id': designId,
+            'status': 'pending_admin_approval',
+            'subtotal': finalPrice.toDouble(),
+            'tax': 0.0,
+            'shipping_cost': 0.0,
+            'total_amount': finalPrice.toDouble(),
+            'shipping_address': address,
+            'billing_address': address,
+            'payment_status': 'pending',
+            'notes': 'Custom design order',
+            'requires_customization': true,
+            'customization_notes': design['description']?.toString(),
+            'requires_production': true,
+            'production_status': 'pending',
+          })
+          .select()
+          .single();
+      
+      final orderId = order['id'] as String;
+      
+      // ✅ FIX: Create order_item for custom design (required for workflow)
+      // Custom designs don't have a furniture_id, so we set it to null
+      final designTitle = design['title'] as String? ?? 'Custom Design';
+      await _supabase
+          .from('order_items')
+          .insert({
+            'order_id': orderId,
+            'furniture_id': null, // NULL for custom designs
+            'furniture_name': designTitle,
+            'furniture_price': finalPrice.toDouble(),
+            'quantity': 1,
+            'subtotal': finalPrice.toDouble(),
+          });
+      
+      // Create payment record using order_id (instead of custom_design_id)
       final payment = await _supabase
           .from('payments')
           .insert({
-            'order_id': null, // Custom designs don't have orders
-            'custom_design_id': designId, // Link to custom design
+            'order_id': orderId, // Use order_id instead of custom_design_id
+            'custom_design_id': null, // No longer needed, using order_id
             'customer_id': currentUserId!,
             'amount': finalPrice.toDouble(),
             'payment_method': paymentMethod,
@@ -337,7 +389,7 @@ class CustomDesignService {
             'installment_months': installmentMonths,
             'total_installments': paymentType == 'installment' ? installmentMonths : 1,
             'installment_number': 1,
-            'payment_status': 'pending',
+            'payment_status': proofImageUrl != null && proofImageUrl.isNotEmpty ? 'submitted' : 'pending',
             'reference_number': referenceNumber ?? 'CUSTOM-${designId.substring(0, 8)}',
             'proof_image_url': proofImageUrl,
           })
@@ -354,12 +406,13 @@ class CustomDesignService {
           
           await _supabase.from('payment_installments').insert({
             'payment_id': payment['id'],
-            'order_id': null, // Custom designs don't have orders
-            'custom_design_id': designId, // Link to custom design
+            'order_id': orderId, // Use order_id instead of custom_design_id
+            'custom_design_id': null, // No longer needed
             'installment_number': i,
             'amount': installmentAmount,
             'due_date': dueDate.toIso8601String(),
-            'status': i == 1 ? 'pending' : 'pending',
+            'status': i == 1 ? (proofImageUrl != null && proofImageUrl.isNotEmpty ? 'submitted' : 'pending') : 'pending',
+            'proof_image_url': i == 1 ? proofImageUrl : null,
           });
         }
       }

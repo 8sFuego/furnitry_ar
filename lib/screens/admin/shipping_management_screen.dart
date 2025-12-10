@@ -88,7 +88,10 @@ class _ShippingManagementScreenState extends State<ShippingManagementScreen> {
                       DropdownMenuItem(value: 'preparing', child: Text('Preparing')),
                       DropdownMenuItem(value: 'shipped', child: Text('Shipped')),
                       DropdownMenuItem(value: 'in_transit', child: Text('In Transit')),
+                      DropdownMenuItem(value: 'out_for_delivery', child: Text('Out for Delivery')),
                       DropdownMenuItem(value: 'delivered', child: Text('Delivered')),
+                      DropdownMenuItem(value: 'completed', child: Text('Completed')),
+                      DropdownMenuItem(value: 'failed', child: Text('Failed')),
                     ],
                     onChanged: (value) {
                       setState(() => _selectedStatus = value);
@@ -103,13 +106,13 @@ class _ShippingManagementScreenState extends State<ShippingManagementScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Row(
                   children: [
-                    _buildStatCard('Total', '${_stats!['total']}', Colors.blue),
+                    _buildStatCard('Total', '${_stats!['total'] ?? 0}', Colors.blue),
                     const SizedBox(width: 16),
-                    _buildStatCard('Pending', '${_stats!['pending']}', Colors.orange),
+                    _buildStatCard('Pending', '${_stats!['pending'] ?? 0}', Colors.orange),
                     const SizedBox(width: 16),
-                    _buildStatCard('Shipped', '${_stats!['shipped']}', Colors.teal),
+                    _buildStatCard('Shipped', '${_stats!['shipped'] ?? 0}', Colors.teal),
                     const SizedBox(width: 16),
-                    _buildStatCard('Delivered', '${_stats!['delivered']}', Colors.green),
+                    _buildStatCard('Delivered', '${_stats!['delivered'] ?? 0}', Colors.green),
                   ],
                 ),
               ),
@@ -132,12 +135,35 @@ class _ShippingManagementScreenState extends State<ShippingManagementScreen> {
                           itemCount: _shipping.length,
                           itemBuilder: (context, index) {
                             final ship = _shipping[index];
+                            final status = ship['status'] as String?;
+                            final orderNumber = ship['orders']?['order_number'] ?? ship['order_number'] ?? 'Unknown';
+                            final customerName = ship['orders']?['users']?['full_name'] ?? 'Unknown';
+                            final trackingNumber = ship['tracking_number'] ?? 'N/A';
+                            
                             return Card(
                               margin: const EdgeInsets.only(bottom: 12),
                               child: ListTile(
-                                title: Text('Order #${ship['orders']?['order_number'] ?? 'Unknown'}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                                subtitle: Text('Customer: ${ship['orders']?['users']?['full_name'] ?? 'Unknown'}\nTracking: ${ship['tracking_number'] ?? 'N/A'}'),
-                                trailing: Text(_getStatusLabel(ship['status'])),
+                                title: Text('Order #$orderNumber', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                subtitle: Text('Customer: $customerName\nTracking: $trackingNumber'),
+                                trailing: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: _getStatusColor(status).withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _getStatusColor(status).withOpacity(0.3),
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _getStatusLabel(status),
+                                    style: TextStyle(
+                                      color: _getStatusColor(status),
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
                                 onTap: () {
                                   // TODO: Show shipping details
                                 },
@@ -180,11 +206,17 @@ class _ShippingManagementScreenState extends State<ShippingManagementScreen> {
   }
 
   String _getStatusLabel(String? status) {
+    if (status == null) return 'Unknown';
+    
     switch (status) {
+      case 'assigned':
+        return 'Assigned';
       case 'pending':
         return 'Pending';
       case 'preparing':
         return 'Preparing';
+      case 'picked_up':
+        return 'Picked Up';
       case 'shipped':
         return 'Shipped';
       case 'in_transit':
@@ -193,8 +225,39 @@ class _ShippingManagementScreenState extends State<ShippingManagementScreen> {
         return 'Out for Delivery';
       case 'delivered':
         return 'Delivered';
+      case 'completed':
+        return 'Completed';
+      case 'failed':
+        return 'Failed';
+      case 'cancelled':
+        return 'Cancelled';
       default:
         return 'Unknown';
+    }
+  }
+
+  Color _getStatusColor(String? status) {
+    if (status == null) return Colors.grey;
+    
+    switch (status) {
+      case 'assigned':
+      case 'pending':
+        return Colors.orange;
+      case 'preparing':
+        return Colors.blue;
+      case 'picked_up':
+      case 'shipped':
+      case 'in_transit':
+      case 'out_for_delivery':
+        return Colors.teal;
+      case 'delivered':
+      case 'completed':
+        return Colors.green;
+      case 'failed':
+      case 'cancelled':
+        return Colors.red;
+      default:
+        return Colors.grey;
     }
   }
 }

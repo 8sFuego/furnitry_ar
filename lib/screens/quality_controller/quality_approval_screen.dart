@@ -217,16 +217,25 @@ class _QualityApprovalScreenState extends State<QualityApprovalScreen> {
   Widget _buildItemCard(Map<String, dynamic> item) {
     final orderItem = item['order_items'] as Map<String, dynamic>?;
     final order = item['orders'] as Map<String, dynamic>?;
+    final customer = order?['users'] as Map<String, dynamic>?;
     final furnitureName =
         orderItem?['furniture_name'] ??
         orderItem?['furniture']?['name'] ??
         'Furniture Item';
     final orderNumber = order?['order_number'] ?? 'N/A';
+    final customerName = customer?['full_name'] ?? 'Customer';
     final checkedDate = item['check_date'];
-    final status = item['status'] as String? ?? 'passed';
+    // Get status and normalize for comparison
+    final rawStatus = item['status'] as String? ?? 'passed';
+    final status = rawStatus.toLowerCase();
+    final quantity = (orderItem?['quantity'] as num?)?.toInt() ?? 1;
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 16),
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -235,12 +244,18 @@ class _QualityApprovalScreenState extends State<QualityApprovalScreen> {
             Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: Colors.green.withOpacity(0.1),
+                  radius: 24,
+                  backgroundColor: _isItemApproved(status)
+                      ? Colors.teal.withOpacity(0.1) 
+                      : Colors.green.withOpacity(0.1),
                   child: Icon(
-                    status == 'approved'
+                    _isItemApproved(status)
                         ? Icons.verified
                         : Icons.check_circle_outline,
-                    color: status == 'approved' ? Colors.teal : Colors.green,
+                    color: _isItemApproved(status) 
+                        ? Colors.teal.shade700 
+                        : Colors.green.shade700,
+                    size: 28,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -251,62 +266,136 @@ class _QualityApprovalScreenState extends State<QualityApprovalScreen> {
                       Text(
                         furnitureName,
                         style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
                         ),
                       ),
-                      Text(
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.receipt_long_outlined,
+                            size: 14,
+                            color: Colors.grey.shade600,
+                        ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
                         'Order: $orderNumber',
                         style: TextStyle(
-                          fontSize: 14,
+                                fontSize: 13,
+                                color: Colors.grey.shade700,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.person_outline,
+                            size: 14,
                           color: Colors.grey.shade600,
                         ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              'Customer: $customerName',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.grey.shade700,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    horizontal: 10,
+                    vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: (status == 'approved' ? Colors.teal : Colors.green)
-                        .withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(4),
+                    color: _isItemApproved(status)
+                        ? Colors.teal 
+                        : Colors.green
+                        .withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: _isItemApproved(status)
+                          ? Colors.teal.shade300 
+                          : Colors.green.shade300,
+                      width: 1,
+                    ),
                   ),
                   child: Text(
-                    status == 'approved' ? 'APPROVED' : 'PASSED',
+                    _isItemApproved(status) 
+                        ? 'APPROVED' 
+                        : 'PASSED',
                     style: TextStyle(
-                      color: status == 'approved' ? Colors.teal : Colors.green,
-                      fontSize: 12,
+                      color: _isItemApproved(status) 
+                          ? Colors.teal.shade800 
+                          : Colors.green.shade800,
+                      fontSize: 11,
                       fontWeight: FontWeight.bold,
+                      letterSpacing: 0.5,
                     ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            Divider(color: Colors.grey.shade200),
-            const SizedBox(height: 12),
-            Row(
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
               children: [
                 Icon(
-                  Icons.calendar_today_outlined,
+                    Icons.inventory_2_outlined,
                   size: 16,
+                    color: Colors.grey.shade600,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Quantity: $quantity',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey.shade700,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (checkedDate != null) ...[
+                    Icon(
+                      Icons.calendar_today_outlined,
+                      size: 14,
                   color: Colors.grey.shade600,
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  checkedDate != null
-                      ? _formatDate(checkedDate)
-                      : 'Not recorded',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                      'Checked: ${_formatDate(checkedDate)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
                 ),
               ],
+                ],
+              ),
             ),
             const SizedBox(height: 12),
-            if (status != 'approved')
+            // Only show approve button if item is NOT already approved
+            if (!_isItemApproved(status))
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
@@ -316,25 +405,37 @@ class _QualityApprovalScreenState extends State<QualityApprovalScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.green.shade600,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    elevation: 0,
                   ),
                 ),
               )
             else
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.teal.withOpacity(0.05),
+                  color: Colors.teal.withOpacity(0.08),
                   borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: Colors.teal.shade200,
+                    width: 1,
+                  ),
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.check_circle, color: Colors.teal.shade400),
-                    const SizedBox(width: 8),
+                    Icon(Icons.check_circle, color: Colors.teal.shade600, size: 22),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'This item is ready for packaging.',
-                        style: TextStyle(color: Colors.teal.shade700),
+                        style: TextStyle(
+                          color: Colors.teal.shade800,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
@@ -356,5 +457,13 @@ class _QualityApprovalScreenState extends State<QualityApprovalScreen> {
     } catch (_) {
       return value.toString();
     }
+  }
+
+  /// Check if item is already approved (handles both old and new workflow statuses)
+  bool _isItemApproved(String status) {
+    final normalizedStatus = status.toLowerCase();
+    return normalizedStatus == 'approved' || 
+           normalizedStatus == 'qc_approved' || 
+           normalizedStatus == 'ready_to_ship';
   }
 }

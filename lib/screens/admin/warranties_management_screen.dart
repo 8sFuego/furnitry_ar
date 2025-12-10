@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/admin_warranty_service.dart';
 import 'warranty_claim_detail_screen.dart';
+import 'warranty_detail_screen.dart';
 
 class WarrantiesManagementScreen extends StatefulWidget {
   const WarrantiesManagementScreen({super.key});
@@ -19,6 +20,7 @@ class _WarrantiesManagementScreenState extends State<WarrantiesManagementScreen>
   String? _selectedStatus;
   String? _selectedClaimType;
   final _searchController = TextEditingController();
+  Set<String> _expandedOrderIds = {}; // Track which orders are expanded
 
   @override
   void initState() {
@@ -278,6 +280,60 @@ class _WarrantiesManagementScreenState extends State<WarrantiesManagementScreen>
     );
   }
 
+  // Group warranties by order_id
+  Map<String, List<Map<String, dynamic>>> _groupWarrantiesByOrder() {
+    final Map<String, List<Map<String, dynamic>>> grouped = {};
+    
+    for (final warranty in _warranties) {
+      final orderId = warranty['order_id'] as String? ?? '';
+      if (orderId.isNotEmpty) {
+        if (!grouped.containsKey(orderId)) {
+          grouped[orderId] = [];
+        }
+        grouped[orderId]!.add(warranty);
+      }
+    }
+    
+    // Sort warranties within each order by warranty type priority
+    grouped.forEach((orderId, warranties) {
+      warranties.sort((a, b) {
+        final typeA = a['warranty_type'] as String? ?? '';
+        final typeB = b['warranty_type'] as String? ?? '';
+        final order = ['replacement', 'functional', 'structural', 'manufacturer'];
+        final indexA = order.indexOf(typeA);
+        final indexB = order.indexOf(typeB);
+        return (indexA == -1 ? 999 : indexA).compareTo(indexB == -1 ? 999 : indexB);
+      });
+    });
+    
+    return grouped;
+  }
+
+  void _toggleOrderExpansion(String orderId) {
+    setState(() {
+      if (_expandedOrderIds.contains(orderId)) {
+        _expandedOrderIds.remove(orderId);
+      } else {
+        _expandedOrderIds.add(orderId);
+      }
+    });
+  }
+
+  String _getWarrantyTypeLabel(String? type) {
+    switch (type) {
+      case 'replacement':
+        return '7-Day Replacement';
+      case 'functional':
+        return '30-Day Functional';
+      case 'structural':
+        return '6-Month Structural';
+      case 'manufacturer':
+        return '1-Year Manufacturer';
+      default:
+        return _capitalizeFirst(type ?? 'Standard');
+    }
+  }
+
   Widget _buildWarrantiesList() {
     if (_warranties.isEmpty) {
       return Center(
@@ -292,50 +348,250 @@ class _WarrantiesManagementScreenState extends State<WarrantiesManagementScreen>
       );
     }
 
+    final grouped = _groupWarrantiesByOrder();
+    final orderIds = grouped.keys.toList();
+
     return ListView.builder(
       padding: const EdgeInsets.all(24),
-      itemCount: _warranties.length,
+      itemCount: orderIds.length,
       itemBuilder: (context, index) {
-        final warranty = _warranties[index];
-        final order = warranty['orders'] as Map<String, dynamic>?;
-        final customer = warranty['users'] as Map<String, dynamic>?;
-        final furniture = warranty['furniture'] as Map<String, dynamic>?;
-        final orderItem = warranty['order_items'] as Map<String, dynamic>?;
+        final orderId = orderIds[index];
+        final warranties = grouped[orderId]!;
+        
+        // Get order info from first warranty (all warranties in group have same order)
+        final firstWarranty = warranties.first;
+        final order = firstWarranty['orders'] as Map<String, dynamic>?;
+        final customer = firstWarranty['users'] as Map<String, dynamic>?;
+        final furniture = firstWarranty['furniture'] as Map<String, dynamic>?;
+        final orderItem = firstWarranty['order_items'] as Map<String, dynamic>?;
+        
+        final furnitureName = furniture?['name'] ?? 
+                            orderItem?['furniture_name'] ?? 
+                            'Unknown Product';
+        final orderNumber = order?['order_number'] ?? 'N/A';
+        final customerName = customer?['full_name'] ?? 'Unknown';
+        final isExpanded = _expandedOrderIds.contains(orderId);
+        
+        // Count active warranties
+        final activeCount = warranties.where((w) {
+          final status = w['status'] as String?;
+          final endDate = w['warranty_end_date'] as String?;
+          final isExpired = status == 'expired' || 
+                           (endDate != null && 
+                            DateTime.parse(endDate).isBefore(DateTime.now()));
+          return status == 'active' && !isExpired;
+        }).length;
 
         return Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: ListTile(
-            title: Text(
-              furniture?['name'] ?? orderItem?['furniture_name'] ?? 'Unknown Product',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Order: ${order?['order_number'] ?? 'N/A'}'),
-                Text('Customer: ${customer?['full_name'] ?? 'Unknown'}'),
-                if (warranty['warranty_end_date'] != null)
-                  Text('Valid until: ${_formatDate(warranty['warranty_end_date'])}'),
-              ],
-            ),
-            trailing: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: _getStatusColor(warranty['status']).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                _getStatusLabel(warranty['status']),
-                style: TextStyle(
-                  color: _getStatusColor(warranty['status']),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12,
+          margin: const EdgeInsets.only(bottom: 16),
+          elevation: 2,
+          child: Column(
+            children: [
+              // Order Header (Always Visible)
+              InkWell(
+                onTap: () => _toggleOrderExpansion(orderId),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      // Expand/Collapse Icon
+                      Icon(
+                        isExpanded ? Icons.expand_less : Icons.expand_more,
+                        color: Colors.brown.shade700,
+                      ),
+                      const SizedBox(width: 12),
+                      // Product Info
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              furnitureName,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Order: $orderNumber',
+                              style: TextStyle(
+                                color: Colors.grey.shade600,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Customer: $customerName',
+                              style: TextStyle(
+                                color: Colors.grey.shade600,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${warranties.length} warranty${warranties.length > 1 ? 'ies' : ''} • $activeCount active',
+                              style: TextStyle(
+                                color: Colors.grey.shade600,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Status Badge
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: activeCount > 0 
+                              ? Colors.green.withOpacity(0.1)
+                              : Colors.grey.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          activeCount > 0 ? '$activeCount Active' : 'No Active',
+                          style: TextStyle(
+                            color: activeCount > 0 ? Colors.green : Colors.grey,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              
+              // Warranties List (Shown when expanded)
+              if (isExpanded) ...[
+                const Divider(height: 1),
+                ...warranties.map((warranty) => _buildWarrantyItem(warranty)),
+              ],
+            ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildWarrantyItem(Map<String, dynamic> warranty) {
+    final warrantyEndDate = warranty['warranty_end_date'] as String?;
+    final status = warranty['status'] as String?;
+    final warrantyType = warranty['warranty_type'] as String?;
+    final isExpired = status == 'expired' || 
+                     (warrantyEndDate != null && 
+                      DateTime.parse(warrantyEndDate).isBefore(DateTime.now()));
+    final isActive = status == 'active' && !isExpired;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        border: Border(
+          left: BorderSide(
+            color: isActive ? Colors.green : Colors.grey.shade300,
+            width: 3,
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Warranty Type and Status
+            Row(
+              children: [
+                Icon(
+                  Icons.shield,
+                  size: 20,
+                  color: isActive ? Colors.blue.shade700 : Colors.grey.shade600,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _getWarrantyTypeLabel(warrantyType),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: isActive ? Colors.blue.shade700 : Colors.grey.shade700,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _getStatusColor(status).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _getStatusLabel(status),
+                    style: TextStyle(
+                      color: _getStatusColor(status),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            
+            // Validity Period
+            if (warrantyEndDate != null) ...[
+              Row(
+                children: [
+                  Icon(
+                    Icons.calendar_today,
+                    size: 16,
+                    color: isExpired ? Colors.red : Colors.green,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    isExpired
+                        ? 'Expired: ${_formatDate(warrantyEndDate)}'
+                        : 'Valid until: ${_formatDate(warrantyEndDate)}',
+                    style: TextStyle(
+                      color: isExpired ? Colors.red : Colors.grey.shade700,
+                      fontSize: 13,
+                      fontWeight: isExpired ? FontWeight.w600 : FontWeight.normal,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            
+            // View Details Button
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => AdminWarrantyDetailScreen(
+                        warrantyId: warranty['id'],
+                      ),
+                    ),
+                  ).then((_) => _loadData());
+                },
+                icon: const Icon(Icons.info_outline, size: 18),
+                label: const Text('View & Edit Details'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.brown.shade700,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -575,6 +831,11 @@ class _WarrantiesManagementScreenState extends State<WarrantiesManagementScreen>
     } catch (e) {
       return dateString;
     }
+  }
+
+  String _capitalizeFirst(String text) {
+    if (text.isEmpty) return text;
+    return text[0].toUpperCase() + text.substring(1);
   }
 }
 
