@@ -1,13 +1,9 @@
-import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../services/admin_order_service.dart';
 import '../../services/admin_shipping_service.dart';
 
 class OrdersManagementScreen extends StatefulWidget {
-  final String? initialStatusFilter;
-  
-  const OrdersManagementScreen({super.key, this.initialStatusFilter});
+  const OrdersManagementScreen({super.key});
 
   @override
   State<OrdersManagementScreen> createState() => _OrdersManagementScreenState();
@@ -21,33 +17,11 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
   bool _isLoading = true;
   String? _selectedStatus;
   String? _selectedPaymentStatus;
-  final _searchController = TextEditingController();
-  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    // Set initial status filter if provided
-    if (widget.initialStatusFilter != null) {
-      _selectedStatus = widget.initialStatusFilter;
-    }
     _loadData();
-    _searchController.addListener(_onSearchChanged);
-  }
-
-  @override
-  void dispose() {
-    _searchDebounce?.cancel();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  void _onSearchChanged() {
-    _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 500), () {
-      _loadData();
-    });
-    setState(() {}); // Update UI to show/hide clear button
   }
 
   Future<void> _loadData() async {
@@ -56,7 +30,6 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
       final orders = await _adminOrderService.getAllOrders(
         status: _selectedStatus,
         paymentStatus: _selectedPaymentStatus,
-        searchQuery: _searchController.text.trim().isEmpty ? null : _searchController.text.trim(),
       );
       final stats = await _adminOrderService.getOrderStats();
       setState(() {
@@ -103,10 +76,7 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
                   ),
                 ],
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+              child: Row(
                 children: [
                   const Text(
                     'Orders Management',
@@ -149,54 +119,6 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
                       setState(() => _selectedPaymentStatus = value);
                       _loadData();
                     },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          decoration: InputDecoration(
-                            hintText: 'Search by order number, customer name, email...',
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: _searchController.text.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear),
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      _loadData();
-                                    },
-                                  )
-                                : null,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            filled: true,
-                            fillColor: Colors.white,
-                          ),
-                          onSubmitted: (_) => _loadData(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton.icon(
-                        onPressed: _loadData,
-                        icon: const Icon(Icons.search, size: 20),
-                        label: const Text('Search'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.brown.shade700,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 ],
               ),
@@ -317,15 +239,6 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
         return 'Delivered';
       case 'rejected':
         return 'Rejected';
-      // Warranty statuses
-      case 'warranty_pickup_scheduled':
-        return 'Warranty Pickup Scheduled';
-      case 'warranty_in_repair':
-        return 'Warranty In Repair';
-      case 'warranty_ready_for_return':
-        return 'Warranty Ready for Return';
-      case 'warranty_return_delivered':
-        return 'Warranty Return Delivered';
       default:
         return 'Unknown';
     }
@@ -608,6 +521,15 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
   Future<void> _showAssignDriverDialog(Map<String, dynamic> order) async {
     try {
       final orderId = order['id'] as String;
+      final shipping = await _shippingService.getShippingByOrderId(orderId);
+      if (shipping == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No shipping record found for this order yet.')),
+          );
+        }
+        return;
+      }
 
       final drivers = await _shippingService.getAvailableDrivers();
       if (drivers.isEmpty) {
@@ -619,40 +541,20 @@ class _OrdersManagementScreenState extends State<OrdersManagementScreen> {
         return;
       }
 
-      // Get existing assignment if it exists
-      Map<String, dynamic>? assignment;
-      Map<String, dynamic>? shippingInfo;
-      try {
-        assignment = await _shippingService.getDeliveryAssignmentByOrderId(orderId);
-        // If assignment exists, use it as shipping info
-        if (assignment != null) {
-          shippingInfo = assignment;
-        } else {
-          // If no assignment, get order info for shipping details
-          shippingInfo = await _shippingService.getShippingByOrderId(orderId);
-        }
-      } catch (e) {
-        // If there's an error getting assignment/shipping, use order info directly
-        debugPrint('Could not fetch assignment/shipping info: $e');
-        shippingInfo = {
-          'id': null,
-          'order_id': orderId,
-          'shipping_address': order['shipping_address'],
-          'shipping_cost': order['shipping_cost'],
-        };
-      }
+      final assignment =
+          await _shippingService.getDeliveryAssignmentByOrderId(orderId);
 
       final result = await showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
         builder: (context) => AssignDriverSheet(
           order: order,
-          shipping: shippingInfo ?? {}, // Use empty map if no shipping record yet
+          shipping: shipping,
           drivers: drivers,
           existingAssignment: assignment,
           onSubmit: (driverId, date, slot, notes) async {
             await _shippingService.assignDriver(
-              shippingId: shippingInfo?['id']?.toString() ?? '', // May be empty with consolidated table
+              shippingId: shipping['id'] as String,
               orderId: orderId,
               driverId: driverId,
               deliveryDate: date,
@@ -728,15 +630,6 @@ class OrderDetailSheet extends StatelessWidget {
         return 'Rejected';
       case 'cancelled':
         return 'Cancelled';
-      // Warranty statuses
-      case 'warranty_pickup_scheduled':
-        return 'Warranty Pickup Scheduled';
-      case 'warranty_in_repair':
-        return 'Warranty In Repair';
-      case 'warranty_ready_for_return':
-        return 'Warranty Ready for Return';
-      case 'warranty_return_delivered':
-        return 'Warranty Return Delivered';
       default:
         return status.toUpperCase();
     }
@@ -772,15 +665,6 @@ class OrderDetailSheet extends StatelessWidget {
         return Colors.red;
       case 'rejected':
         return Colors.redAccent;
-      // Warranty statuses
-      case 'warranty_pickup_scheduled':
-        return Colors.amber; // Yellow/amber for scheduled
-      case 'warranty_in_repair':
-        return Colors.deepPurple; // Purple for in repair
-      case 'warranty_ready_for_return':
-        return Colors.blue; // Blue for ready
-      case 'warranty_return_delivered':
-        return Colors.orange; // Orange for delivered (awaiting confirmation)
       default:
         return Colors.grey;
     }

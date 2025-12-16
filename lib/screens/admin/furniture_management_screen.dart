@@ -7,7 +7,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
 import '../../services/admin_furniture_service.dart';
 import '../../services/storage_service.dart';
-import '../../utils/model_url_helper.dart';
 import '../../services/admin_materials_service.dart';
 import '../../services/admin_finishes_service.dart';
 import '../../services/admin_fabrics_service.dart';
@@ -1032,7 +1031,7 @@ class _FurnitureDialogState extends State<_FurnitureDialog> {
                 color: Colors.white,
               ),
               child: ModelViewer(
-                src: ModelUrlHelper.getModelUrl(modelUrl),
+                src: modelUrl,
                 autoRotate: true,
                 cameraControls: true,
                 backgroundColor: Colors.white,

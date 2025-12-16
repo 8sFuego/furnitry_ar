@@ -105,3 +105,16 @@ If Supabase still shows errors after 2-3 minutes:
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+

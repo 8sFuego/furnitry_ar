@@ -123,3 +123,16 @@ WHERE customer_id = '553e76f8-380d-4484-a28d-17c9d30effc2'::uuid;
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+

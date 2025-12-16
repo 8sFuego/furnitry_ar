@@ -158,7 +158,7 @@ class _PaymentDetailScreenState extends State<PaymentDetailScreen> {
       children: [
         _buildSection(
           title: 'Payment Summary',
-          icon: Icons.attach_money,
+          icon: Icons.account_balance_wallet,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

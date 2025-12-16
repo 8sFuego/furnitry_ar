@@ -567,10 +567,10 @@ class AdminPaymentService {
   // Get payment statistics
   Future<Map<String, dynamic>> getPaymentStats() async {
     try {
-      // Select all columns (payment_type will be null if column doesn't exist)
+      // Select all payments with installments
       final allPayments = await _supabase
           .from('payments')
-          .select('*');
+          .select('*, payment_installments(*), orders(total_amount)');
 
       final payments = List<Map<String, dynamic>>.from(allPayments);
 
@@ -579,14 +579,63 @@ class AdminPaymentService {
       double pendingAmount = 0;
 
       for (var payment in payments) {
-        final amount = (payment['amount'] as num?)?.toDouble() ?? 0;
-        totalAmount += amount;
-
+        final paymentType = payment['payment_type'] as String?;
         final paymentStatus = payment['payment_status'] as String?;
-        if (paymentStatus == 'completed' || paymentStatus == 'verified' || paymentStatus == 'paid') {
-          verifiedAmount += amount;
-        } else if (paymentStatus == 'pending' || paymentStatus == 'submitted' || paymentStatus == 'processing') {
-          pendingAmount += amount;
+        
+        if (paymentType == 'installment') {
+          // For installment payments, use order total amount for total_amount
+          final orderTotal = (payment['orders']?['total_amount'] as num?)?.toDouble() ?? 0;
+          if (orderTotal > 0) {
+            totalAmount += orderTotal;
+          } else {
+            // Fallback: sum all installments if order total not available
+            final installments = payment['payment_installments'] as List?;
+            if (installments != null) {
+              double installmentTotal = 0;
+              for (var inst in installments) {
+                installmentTotal += (inst['amount'] as num?)?.toDouble() ?? 0;
+              }
+              totalAmount += installmentTotal;
+            }
+          }
+          
+          // For verified installment payments, count all paid installments
+          if (paymentStatus == 'completed' || paymentStatus == 'verified' || paymentStatus == 'paid') {
+            // Count all paid installments for this payment
+            final installments = payment['payment_installments'] as List?;
+            if (installments != null) {
+              double paidAmount = 0;
+              for (var inst in installments) {
+                if (inst['status'] == 'paid') {
+                  paidAmount += (inst['amount'] as num?)?.toDouble() ?? 0;
+                }
+              }
+              verifiedAmount += paidAmount;
+            }
+          } else if (paymentStatus == 'pending' || paymentStatus == 'submitted' || paymentStatus == 'processing') {
+            // Count pending installments
+            final installments = payment['payment_installments'] as List?;
+            if (installments != null) {
+              double pendingInstAmount = 0;
+              for (var inst in installments) {
+                final instStatus = inst['status'] as String?;
+                if (instStatus == 'pending' || instStatus == 'overdue' || instStatus == 'submitted') {
+                  pendingInstAmount += (inst['amount'] as num?)?.toDouble() ?? 0;
+                }
+              }
+              pendingAmount += pendingInstAmount;
+            }
+          }
+        } else {
+          // For full payments, use payment amount
+          final amount = (payment['amount'] as num?)?.toDouble() ?? 0;
+          totalAmount += amount;
+
+          if (paymentStatus == 'completed' || paymentStatus == 'verified' || paymentStatus == 'paid') {
+            verifiedAmount += amount;
+          } else if (paymentStatus == 'pending' || paymentStatus == 'submitted' || paymentStatus == 'processing') {
+            pendingAmount += amount;
+          }
         }
       }
 

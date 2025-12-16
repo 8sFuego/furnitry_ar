@@ -1,0 +1,234 @@
+using UnityEngine;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
+using System.Collections.Generic;
+using UnityEngine.EventSystems;
+
+public class ARFurniturePlacer : MonoBehaviour
+{
+    public GameObject modelToPlace;
+    private GameObject placedObject;
+
+    private ARRaycastManager raycastManager;
+    private static List<ARRaycastHit> hits = new List<ARRaycastHit>();
+
+    // Dragging config
+    private float longPressTime = 0.25f;
+    private float touchStartTime;
+    private bool isDragging = false;
+
+    // Rotation
+    private bool isRotating = false;
+    private float lastAngle;
+
+    void Start()
+    {
+        raycastManager = FindObjectOfType<ARRaycastManager>();
+        modelToPlace = SelectedModelHolder.Instance.modelPrefab;
+
+        if (modelToPlace == null)
+            Debug.LogError("ARViewer: modelToPlace is NULL!");
+        else
+            Debug.Log("ARViewer: Loaded model = " + modelToPlace.name);
+    }
+
+    void Update()
+    {
+#if UNITY_EDITOR
+        HandleEditorInput();
+#else
+        HandleTouchInput();
+#endif
+    }
+
+    // -----------------------------
+    // MOBILE TOUCH HANDLING
+    // -----------------------------
+    void HandleTouchInput()
+    {
+        if (Input.touchCount == 0)
+            return;
+
+        // 2 fingers -> ROTATE
+        if (Input.touchCount == 2)
+        {
+            RotateGesture();
+            return;
+        }
+
+        Touch t = Input.GetTouch(0);
+
+        // Ignore UI touches
+        if (EventSystem.current && EventSystem.current.IsPointerOverGameObject(t.fingerId))
+            return;
+
+        switch (t.phase)
+        {
+            case TouchPhase.Began:
+                touchStartTime = Time.time;
+                isDragging = false;
+                break;
+
+            case TouchPhase.Stationary:
+            case TouchPhase.Moved:
+                if (!isDragging && Time.time - touchStartTime >= longPressTime)
+                {
+                    isDragging = true;
+
+                    // If object not placed yet -> place it first
+                    if (placedObject == null)
+                    {
+                        TryPlace(t.position);
+                        return;
+                    }
+                }
+
+                if (isDragging && placedObject != null)
+                    DragTo(t.position);
+                break;
+
+            case TouchPhase.Ended:
+                if (!isDragging)
+                {
+                    // Short tap -> place new or move existing
+                    TryPlace(t.position);
+                }
+                isDragging = false;
+                break;
+        }
+    }
+
+    // -----------------------------
+    // TRY PLACE OBJECT
+    // -----------------------------
+    void TryPlace(Vector2 screenPos)
+    {
+        if (raycastManager.Raycast(screenPos, hits, TrackableType.PlaneWithinPolygon))
+        {
+            Pose pose = hits[0].pose;
+            PlaceFurniture(pose);
+        }
+    }
+
+    // -----------------------------
+    // DRAG MOVEMENT
+    // -----------------------------
+    void DragTo(Vector2 screenPos)
+    {
+        if (raycastManager.Raycast(screenPos, hits, TrackableType.PlaneWithinPolygon))
+        {
+            Pose pose = hits[0].pose;
+            PlaceOnPlane(placedObject, pose);
+        }
+    }
+
+    // -----------------------------
+    // ROTATION USING 2-FINGER TWIST
+    // -----------------------------
+    void RotateGesture()
+    {
+        Touch t0 = Input.GetTouch(0);
+        Touch t1 = Input.GetTouch(1);
+
+        Vector2 pos0 = t0.position;
+        Vector2 pos1 = t1.position;
+
+        float angle = Vector2.SignedAngle(pos1 - pos0, Vector2.right);
+
+        if (!isRotating)
+        {
+            isRotating = true;
+            lastAngle = angle;
+            return;
+        }
+
+        float delta = Mathf.DeltaAngle(lastAngle, angle);
+
+        if (placedObject != null)
+            placedObject.transform.Rotate(Vector3.up, delta, Space.World);
+
+        lastAngle = angle;
+
+        if (t0.phase == TouchPhase.Ended || t1.phase == TouchPhase.Ended)
+            isRotating = false;
+    }
+
+    // -----------------------------
+    // PLACE OR MOVE
+    // -----------------------------
+    void PlaceFurniture(Pose pose)
+    {
+        if (placedObject == null)
+        {
+            placedObject = Instantiate(modelToPlace);
+            placedObject.SetActive(true);
+        }
+
+        PlaceOnPlane(placedObject, pose);
+    }
+
+    Bounds GetBounds(GameObject model)
+    {
+        Renderer[] renderers = model.GetComponentsInChildren<Renderer>();
+        Bounds b = new Bounds(renderers[0].bounds.center, Vector3.zero);
+
+        foreach (var r in renderers)
+            b.Encapsulate(r.bounds);
+
+        return b;
+    }
+
+    void PlaceOnPlane(GameObject model, Pose pose)
+    {
+        Bounds bounds = GetBounds(model);
+        float height = bounds.size.y;
+
+        Vector3 pos = pose.position;
+        pos.y += height * 0.5f;
+
+        model.transform.position = pos;
+
+        Vector3 camForward = Camera.main.transform.forward;
+        camForward.y = 0f;
+
+        model.transform.rotation = Quaternion.LookRotation(camForward) * Quaternion.Euler(0, 180, 0);
+    }
+
+    // -----------------------------
+    // EDITOR SIMULATION
+    // -----------------------------
+    void HandleEditorInput()
+    {
+        if (Input.GetMouseButtonDown(0))
+            touchStartTime = Time.time;
+
+        if (Input.GetMouseButton(0))
+        {
+            if (!isDragging && Time.time - touchStartTime >= longPressTime)
+            {
+                isDragging = true;
+
+                if (placedObject == null)
+                    TryPlace(Input.mousePosition);
+            }
+
+            if (isDragging && placedObject != null)
+                DragTo(Input.mousePosition);
+        }
+
+        if (Input.GetMouseButtonUp(0))
+        {
+            if (!isDragging)
+                TryPlace(Input.mousePosition);
+
+            isDragging = false;
+        }
+
+        // Right-click drag -> rotate
+        if (Input.GetMouseButton(1) && placedObject != null)
+        {
+            float delta = Input.GetAxis("Mouse X") * 6f;
+            placedObject.transform.Rotate(Vector3.up, delta, Space.World);
+        }
+    }
+}

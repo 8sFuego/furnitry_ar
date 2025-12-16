@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
 import '../../services/admin_custom_design_service.dart';
-import '../../utils/model_url_helper.dart';
 import '../../utils/date_time_utils.dart';
 import '../../services/customer_materials_service.dart';
 import '../../services/customer_finishes_service.dart';
@@ -717,7 +716,7 @@ class _AdminCustomDesignDetailScreenState extends State<AdminCustomDesignDetailS
                                 color: Colors.white,
                               ),
                               child: ModelViewer(
-                                src: ModelUrlHelper.getModelUrl(_previewModelUrl!),
+                                src: _previewModelUrl!,
                                 autoRotate: true,
                                 cameraControls: true,
                                 backgroundColor: Colors.white,
